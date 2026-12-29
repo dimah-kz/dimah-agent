@@ -1,10 +1,14 @@
 ---
 title: Errors
-metaTitle: Agent error codes and HTTP status codes
-description: Look up server and usage plugin errors, including missing sessions, denied agent access, quota limits and retries.
-keywords: [HTTP errors, QUOTA_EXCEEDED, TURN_IN_PROGRESS]
+metaTitle: Agent error codes, HTTP status codes, and retries
+description: Use the error code to decide what to do next and the attempt ID to find the failed request.
+keywords: [HTTP errors, AgentError, QUOTA_EXCEEDED, TURN_IN_PROGRESS, onError]
 icon: CircleExclamationPoint
 ---
+
+If a chat request fails before streaming, [`agents.handler`](/docs/handler)
+returns JSON. For example, when a budget can't cover the next turn, the
+response has HTTP status `402` and this body.
 
 ```json
 {
@@ -15,25 +19,72 @@ icon: CircleExclamationPoint
 }
 ```
 
-Use `code` for branching. `agents.$ERROR_CODES` maps codes to HTTP statuses
-for the server and its installed plugins. An unsupported method on a known
-route returns `405 METHOD_NOT_ALLOWED` with an `Allow` header. An unknown
-path returns `404`.
+Branch on `code`. Two requests can return `409` for different reasons.
+For `TURN_IN_PROGRESS`, wait for the existing attempt to finish. For
+`TURN_SETTLED`, look up the result your app saved.
 
-Turn errors include `attemptId`. Routing and body-size failures can happen
-before a turn exists. A denied attempt may have no hold. `retryable` signals
-a potentially transient failure. Check the [hold](/docs/usage/history) and
-reuse the same turn key if you retry. The server never retries a whole turn
-for you.
+`retryable: true` means a failure may be temporary. The server doesn't
+retry a whole turn for you. Check the [hold](/docs/usage/history#find-an-attempt)
+if you use credits, and [reuse the same operation ID](/docs/usage/holds#retry-or-start-a-new-operation)
+when retrying. Routing and size errors can occur before an attempt gets
+an ID. A denied attempt may have an ID without a hold.
+
+## Server
+
+`agents.$ERROR_CODES` maps the server's codes and installed plugins'
+codes to HTTP statuses. On `405`, check the `Allow` header for the
+methods that route accepts.
+
+<ErrorCodeTable raisedBy="server" />
+
+## Usage plugin
+
+These codes apply when [`usage()`](/docs/usage) is installed. A
+`STORE_UNAVAILABLE` error during reservation stops the turn before
+the model runs.
+
+<ErrorCodeTable raisedBy="usage" />
+
+## Background jobs
+
+[`agents.api.generate`](/docs/generate) throws an `AgentError`. It includes
+`status` along with `code`, `attemptId`, and `retryable`.
+
+```ts
+import { AgentError } from "@dimah-agent/server";
+import { agents } from "@/lib/agents";
+
+async function run(input: Parameters<typeof agents.api.generate>[0]) {
+  try {
+    return await agents.api.generate(input);
+  } catch (error) {
+    if (error instanceof AgentError && error.code === "TURN_SETTLED") {
+      return readSavedResult(
+        input.subject.id,
+        input.agent,
+        input.idempotencyKey,
+      );
+    }
+    throw error;
+  }
+}
+```
+
+Implement `readSavedResult` in your job system. The usage ledger stores
+the charge. Your app stores the generated text or structured result.
 
 ## Server reporting
+
+Once a reply starts streaming, the HTTP status can't change. The user
+might receive a complete answer even if the database write for the charge
+fails. Set `onError` on your instance to catch these failures.
 
 ```ts
 const agents = dimahAgent({
   resolveSubject,
   agents: { support: { model } },
   onError({ phase, attemptId, agent, pluginId, error }) {
-    logger.error({
+    console.error({
       phase,
       attemptId,
       agent,
@@ -44,52 +95,23 @@ const agents = dimahAgent({
 });
 ```
 
-`onError` also receives `subject` when available. It runs on the server
-and can return a promise. The server continues without waiting for the
-logger. Redact raw errors, causes and session data in your logs. Only put
-public text in an explicit `AgentError` message.
+The callback receives `subject` when available. It can return a promise,
+but the turn continues without waiting for it. Keep raw errors, causes,
+and session details out of logs. Only put public text in an explicit
+`AgentError` message.
 
-| Phase                                                             | Operation                                             |
-| ----------------------------------------------------------------- | ----------------------------------------------------- |
-| `request`, `resolveSubject`, `resolveContext`                     | Parse input, identify the caller or load context.     |
-| `authorize`                                                       | Check access to the named agent.                      |
-| `prepareMessages`, `admit`, `connect`, `policy`, `beforeProvider` | Prepare the turn and run admission checks.            |
-| `prepareStep`                                                     | Apply the agent's per-step settings.                  |
-| `stopWhen`                                                        | Evaluate the agent's stop conditions.                 |
-| `provider`                                                        | Run the AI SDK, including streaming and cancellation. |
-| `chatEnd`                                                         | Run the app's optional chat persistence callback.     |
-| `settle`, `release`, `abandon`, `close`                           | Finish plugin hooks and close tools.                  |
+| Phase                                         | Where to look                                    |
+| --------------------------------------------- | ------------------------------------------------ |
+| `request`, `resolveSubject`, `resolveContext` | Request parsing, session lookup, or app context. |
+| `authorize`                                   | The agent's access check.                        |
+| `prepareMessages`                             | Chat history and tool approvals.                 |
+| `admit`, `beforeProvider`                     | Plugin checks and credit reservations.           |
+| `connect`, `policy`                           | Tool discovery and permissions.                  |
+| `prepareStep`, `stopWhen`                     | Per-step settings and stop conditions.           |
+| `provider`                                    | The AI SDK call, streaming, or cancellation.     |
+| `chatEnd`                                     | Your reply persistence callback.                 |
+| `settle`, `release`, `abandon`                | Plugin cleanup and usage accounting.             |
+| `close`                                       | Tool connection cleanup.                         |
 
-Once chat starts streaming, HTTP status is already committed. The UI receives
-the AI SDK stream. Monitor `settle` failures with `onError` even when the user
-received a complete reply. Use [settlement recovery](/docs/usage/holds)
-for failed charges. For a job, catch `AgentError` and inspect its
-`code`, `status`, `attemptId` and `retryable` fields.
-
-## Server
-
-<ErrorCodeTable raisedBy="server" />
-
-## Usage plugin
-
-<ErrorCodeTable raisedBy="usage" />
-
-## Background jobs
-
-```ts
-import { AgentError } from "@dimah-agent/server";
-
-async function run(input: Parameters<typeof agents.api.generate>[0]) {
-  try {
-    return await agents.api.generate(input);
-  } catch (error) {
-    if (error instanceof AgentError && error.code === "TURN_SETTLED") {
-      return readSavedResult(input.idempotencyKey);
-    }
-    throw error;
-  }
-}
-```
-
-`readSavedResult` is your app's lookup. The usage ledger stores the charge,
-so save generated text separately if a retry needs it.
+If the phase is `settle`, [recover the charge](/docs/usage/holds#recover-a-failed-settlement)
+from the saved usage report. Calling the model again would start new work.

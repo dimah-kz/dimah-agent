@@ -1,22 +1,32 @@
 ---
 title: Database setup
 metaTitle: Database setup for PostgreSQL and SQLite
-description: Create the credit ledger in PostgreSQL or SQLite with the Drizzle, Prisma or Kysely adapter.
+description: Set up the usage tables in your existing PostgreSQL or SQLite database and connect them to the plugin.
 keywords: [PostgreSQL, SQLite, Drizzle, Prisma, Kysely]
 icon: Database
 ---
 
-| Adapter | Supported peer          | Schema setup                                    |
-| ------- | ----------------------- | ----------------------------------------------- |
-| Drizzle | `>=1.0.0-rc.5 <2`       | Generate tables, then migrate with Drizzle Kit. |
-| Prisma  | `@prisma/client` 6 or 7 | Generate models, then run Prisma Migrate.       |
-| Kysely  | `^0.29.8`               | Run `migrate` during setup.                     |
+Choose the adapter for the database library you already use. Follow just
+that section to create `lib/usage-client.ts`, then [configure your budget](/docs/usage#configure-a-monthly-budget).
+The `@dimah-agent/usage` package includes all three adapters and FumaDB.
 
-The plugin includes FumaDB and the adapters. Set `provider` to `"postgresql"`
-or `"sqlite"`. Use database foreign keys and enable `PRAGMA foreign_keys = ON`
-on each SQLite connection before running migrations or serving traffic.
+| Adapter             | Supported versions            | How to create the tables                      |
+| ------------------- | ----------------------------- | --------------------------------------------- |
+| [Drizzle](#drizzle) | `drizzle-orm >=1.0.0-rc.5 <2` | Generate tables and migrate with Drizzle Kit. |
+| [Prisma](#prisma)   | `@prisma/client` 6 or 7       | Generate models and run Prisma Migrate.       |
+| [Kysely](#kysely)   | `kysely ^0.29.8`              | Call `migrate` during setup.                  |
+
+The examples use PostgreSQL. For SQLite, set `provider: "sqlite"` in
+both the setup script and the runtime client. Enable `PRAGMA foreign_keys = ON`
+on each SQLite connection before migrations or application queries.
+
+If you already have schema `1.0.0`, follow the [upgrade instructions](#upgrade-from-100)
+before applying a generated migration.
 
 ## Drizzle
+
+Generate the schema without opening a connection. Pass `db: undefined`
+only in this script.
 
 ```ts title="scripts/usage.mts"
 import { AgentUsage } from "@dimah-agent/usage";
@@ -32,12 +42,25 @@ await runCli(
 node scripts/usage.mts generate latest -o db/usage.ts
 ```
 
-Include `db/usage.ts` in your Drizzle Kit schema, generate and apply a migration,
-then include the generated `relations` in your Drizzle instance.
-See the [SQLite example](https://github.com/dimah-kz/dimah-agent/blob/main/examples/with-nextjs/src/lib/db.ts)
-and the [runtime client](/docs/usage).
+Include `db/usage.ts` in your Drizzle Kit schema. Generate, review, and
+apply the migration. When you initialize `db` in your app, include the
+generated `relations` as in the
+[SQLite example](https://github.com/dimah-kz/dimah-agent/blob/main/examples/with-nextjs/src/lib/db.ts).
+
+```ts title="lib/usage-client.ts"
+import { AgentUsage } from "@dimah-agent/usage";
+import { drizzleAdapter } from "@dimah-agent/usage/adapters/drizzle";
+import { db } from "./db";
+
+export const client = AgentUsage.client(
+  drizzleAdapter({ db, provider: "postgresql" }),
+);
+```
 
 ## Prisma
+
+Generate a Prisma schema fragment. This script runs before you have a
+Prisma client for the new models.
 
 ```ts title="scripts/usage.mts"
 import { AgentUsage } from "@dimah-agent/usage";
@@ -55,30 +78,55 @@ await runCli(
 node scripts/usage.mts generate latest -o usage.prisma
 ```
 
-Include the generated models in your Prisma schema, migrate, and regenerate
-the Prisma client. At runtime, pass the initialized `prisma` instance to
-`prismaAdapter`.
+Include the generated models in your Prisma schema and use database
+foreign keys. Run Prisma Migrate, regenerate Prisma Client, then pass
+your initialized `prisma` instance to the adapter.
+
+```ts title="lib/usage-client.ts"
+import { AgentUsage } from "@dimah-agent/usage";
+import { prismaAdapter } from "@dimah-agent/usage/adapters/prisma";
+import { prisma } from "./db";
+
+export const client = AgentUsage.client(
+  prismaAdapter({ prisma, provider: "postgresql" }),
+);
+```
 
 ## Kysely
 
-```ts
-import { AgentUsage, migrate } from "@dimah-agent/usage";
-import { kyselyAdapter } from "@dimah-agent/usage/adapters/kysely";
+Pass your Kysely instance to the adapter. The same client works for
+migrations and for the running app.
 
-const client = AgentUsage.client(kyselyAdapter({ db, provider: "postgresql" }));
+```ts title="lib/usage-client.ts"
+import { AgentUsage } from "@dimah-agent/usage";
+import { kyselyAdapter } from "@dimah-agent/usage/adapters/kysely";
+import { db } from "./db";
+
+export const client = AgentUsage.client(
+  kyselyAdapter({ db, provider: "postgresql" }),
+);
+```
+
+In your database setup task, run the migration before accepting requests.
+
+```ts
+import { migrate } from "@dimah-agent/usage";
+import { client } from "@/lib/usage-client";
+
 await migrate(client);
 ```
 
-Run this during setup. It creates a new schema, upgrades `1.0.0`, skips
-`1.1.0` and stops on an unknown version.
+`migrate` creates the tables in a new database, upgrades `1.0.0`, skips
+`1.1.0`, and stops on an unknown version.
 
 ## Upgrade from 1.0.0
 
-Pause writes and cleanup during migration and back up the database.
-For Kysely, run `migrate(client)`. For Drizzle or Prisma, regenerate the
-schema and review the migration before applying it. Preserve all four
-tables and their rows. After adding the columns with the generated defaults,
-run this backfill **before** creating the new unique indexes.
+Back up the database and pause writes and cleanup during migration.
+With Kysely, run `migrate(client)`.
+
+With Drizzle or Prisma, regenerate the schema and review the migration.
+Preserve all four tables and their rows. Add the columns with the generated
+defaults, then run this backfill **before creating the new unique indexes**.
 
 ```sql
 UPDATE dimah_agent_usage_hold
@@ -103,22 +151,27 @@ Prisma client and deploy the matching package before resuming traffic.
 
 ## Tables
 
-Schema `1.1.0` stores four ledger tables in your app's database. Keep the
-generated `private_dimah_agent_usage_settings` table with them. FumaDB uses
-it for schema versioning.
+After setup, look for four ledger tables and a settings table named
+`private_dimah_agent_usage_settings`. Keep the settings table with the
+others. FumaDB uses it to check the schema version.
 
-| Table                            | Contents                                                                                                        |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `dimah_agent_usage_budget`       | Current `used_credits` and the last accepted `limit_credits` for one budget ID.                                 |
-| `dimah_agent_usage_hold`         | One row per attempt, including reserved and settled credits, token counts, timestamps and the reason it closed. |
-| `dimah_agent_usage_hold_budget`  | One link per hold and budget, with its creation time and the budget limit at admission.                         |
-| `dimah_agent_usage_settled_turn` | One replay key per distinct settled turn after pruning.                                                         |
+- `dimah_agent_usage_budget` stores the current `used_credits` and the last
+  accepted `limit_credits` for each budget.
+- `dimah_agent_usage_hold` records each reservation, its final charge,
+  token counts, timestamps, and the reason it closed.
+- `dimah_agent_usage_hold_budget` links a hold to each budget it draws
+  from and records the creation time and limit at reservation.
+- `dimah_agent_usage_settled_turn` keeps one replay key per settled
+  operation after pruning.
 
 The hold ID is the server's `attemptId`. An open hold has `active = TRUE`.
-Two unique indexes scope open attempts by subject ID and agent. One protects
-the source and user message ID, the other protects the trigger and operation ID. Closing the hold sets `active` to
-`NULL` in the same transaction as the balance changes. Use [history pruning](/docs/usage/history)
-to remove closed rows while preserving [retry checks](/docs/usage/holds).
+For each subject and agent, two unique indexes protect open attempts.
+One covers source and user message ID. The other covers trigger and
+operation ID. Closing the hold sets `active` to `NULL` in the same
+transaction as the balance changes.
+
+Use [history pruning](/docs/usage/history#prune-closed-attempts) to remove
+closed rows while preserving [retry checks](/docs/usage/holds).
 Deleting rows directly can allow a second charge.
 
 Each budget covers the full `reserved_credits`. Foreign keys protect both
@@ -127,7 +180,8 @@ before adjusting balances. A missing link rolls back the transaction.
 
 ## Version check
 
-Generate and migrate with the same package version you deploy. The plugin
+The current schema is `1.1.0`. Its version is independent of the npm
+package version. Generate and migrate with the package you deploy. The plugin
 checks the database settings row or the generated settings column's database
 default. A mismatch with `USAGE_SCHEMA_VERSION`, a stale Drizzle schema or
 a storage error denies admission with `STORE_UNAVAILABLE`.

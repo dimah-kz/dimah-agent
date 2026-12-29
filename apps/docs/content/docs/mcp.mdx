@@ -1,16 +1,24 @@
 ---
 title: MCP connections
 metaTitle: Connect MCP tools for each user
-description: Load tools from a Model Context Protocol (MCP) server with the current user’s credentials and filter them by policy.
+description: Connect to a Model Context Protocol server with the caller’s credentials and choose which tools the agent can use.
 keywords: [Model Context Protocol, MCP client, tool permissions]
 icon: Plug
 ---
+
+If your tools already live on an MCP server, use the AI SDK's MCP client
+inside `connect`. Open a connection for the current caller and return a
+cleanup function with the tools.
 
 ```bash
 npm i @ai-sdk/mcp
 ```
 
 ## Open a connection
+
+Set `MCP_URL` on the server. In this example, your `mcpToken` function
+looks up a credential for the signed-in user. A [background job](/docs/generate)
+provides the same `subject` without an HTTP request.
 
 ```ts title="lib/connect.ts"
 import { createMCPClient } from "@ai-sdk/mcp";
@@ -36,20 +44,29 @@ export const connect: AgentDefinition["connect"] = async ({ subject }) => {
 };
 ```
 
-Set `MCP_URL` on the server. Implement `mcpToken` in your app to get the
-caller's credential. Jobs also call `connect`, so use `subject` as the
-identity even when there is no HTTP request.
+Once `connect` returns, dimah-agent calls `close` when the turn ends.
+If discovery fails before the connection reaches dimah-agent, the `catch`
+block closes it. A failure at this point also releases any [pending
+credit hold](/docs/usage/holds#hold-states).
 
 ## Allow specific tools
 
-```ts
-const support = {
-  model,
+The [Next.js example](https://github.com/dimah-kz/dimah-agent/blob/main/examples/with-nextjs/src/lib/agents.ts)
+connects to a repository with two tools. The support agent can search the
+code but can't create an issue.
+
+```ts title="lib/support.ts"
+import { openai } from "@ai-sdk/openai";
+import { connect } from "./connect";
+
+export const support = {
+  model: openai("gpt-4.1-mini"),
   connect,
   policy: () => ({ tools: ["search_code"] }),
 };
 ```
 
-[Tool permissions](/docs/tools) apply after discovery. When the turn ends,
-the server calls `close` once. If discovery fails before `connect` returns,
-the catch block closes the client and the usage plugin releases any pending hold.
+Use the exact names returned by `mcp.tools()`. If the agent replies with
+text and never calls a tool, check that the server returned the name you
+allowed. With no [`policy`](/docs/tools), the model has no tools even
+when discovery succeeds.

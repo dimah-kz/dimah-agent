@@ -1,22 +1,54 @@
 ---
 title: Quickstart
 metaTitle: Next.js quickstart with useChat and Better Auth
-description: Build a streaming support chat with the Next.js App Router, AI SDK useChat and an existing Better Auth session.
-keywords: [Next.js App Router, useChat, Better Auth]
+description: Build a streaming support chat in Next.js with the AI SDK and your existing sign-in flow.
+keywords: [Next.js App Router, useChat, Better Auth, local demo]
 icon: Zap
 ---
 
-## Install
+Already have a Next.js app? [Add chat to your app](#add-chat-to-your-app).
+To see a working chat first, run the example below. It includes a test user,
+a local model, and a small SQLite database.
+
+## Try the local demo
+
+With Node.js 24+ and pnpm 12+, clone the repository and run the
+[Next.js example](https://github.com/dimah-kz/dimah-agent/tree/main/examples/with-nextjs).
+Leave `OPENAI_API_KEY` unset to use the local model.
+
+```bash
+git clone https://github.com/dimah-kz/dimah-agent.git
+cd dimah-agent
+pnpm install
+pnpm --filter @dimah-agent/server --filter @dimah-agent/usage build
+pnpm --filter @dimah-agent/example-with-nextjs dev
+```
+
+Open [localhost:3000](http://localhost:3000), sign in as **Arya**, and
+select **Send two overlapping turns**. One reply streams back. The other
+request returns `QUOTA_EXCEEDED`. Each request needs 80 of Arya's 100
+credits, so the [usage plugin](/docs/usage) can only reserve enough for one.
+
+## Add chat to your app
+
+You need Node.js 24+, the Next.js App Router, and a way to read a signed-in
+user on the server. This example uses [Better Auth](https://www.better-auth.com/docs/concepts/session-management)
+and OpenAI. You can follow it without setting up a usage database.
+
+### Install [step]
 
 ```bash
 npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai @ai-sdk/react
 ```
 
-Use Node.js 24+ and the App Router. Set `OPENAI_API_KEY` in `.env.local`.
-The [Next.js example](https://github.com/dimah-kz/dimah-agent/tree/main/examples/with-nextjs)
-also runs locally with a mock model and no key.
+Set `OPENAI_API_KEY` in `.env.local` and restart your dev server. Keep
+the key on the server. If you already have an AI SDK provider, use its
+model in the next step.
 
-## Define the agent
+### Define the agent [step]
+
+Create a server module for your agents. The key `support` becomes the
+name your chat page will use.
 
 ```ts title="lib/agents.ts"
 import { openai } from "@ai-sdk/openai";
@@ -31,18 +63,17 @@ export const agents = dimahAgent({
   agents: {
     support: {
       model: openai("gpt-4.1-mini"),
-      instructions: "Answer support questions in one paragraph.",
+      instructions: "Help with support tickets. Keep replies brief.",
     },
   },
 });
 ```
 
-This example reads an existing [Better Auth session](https://www.better-auth.com/docs/concepts/session-management).
-With another auth library,
-replace the session lookup and return `{ id }` for the caller or `null` to
-deny access. The agent starts with no [tools](/docs/tools).
+Here `@/lib/auth` exports your existing Better Auth instance. With another
+auth library, replace that import and the session lookup. Return `{ id }`
+for the signed-in user or `null` to stop the request.
 
-## Mount the route
+### Mount the route [step]
 
 ```ts title="app/api/agent/[...path]/route.ts"
 import { agents } from "@/lib/agents";
@@ -50,10 +81,12 @@ import { agents } from "@/lib/agents";
 export const POST = agents.handler;
 ```
 
-The key `support` becomes `POST /api/agent/support`. Other frameworks can
-pass a web `Request` to [`agents.handler`](/docs/handler) and return its `Response`.
+The catch-all route sends `POST /api/agent/support` to your new agent.
+If you add another agent later, the same [handler](/docs/handler) serves it.
 
-## Send a message
+### Send a message [step]
+
+Create a client page. It only needs the URL and the AI SDK's `useChat` hook.
 
 ```tsx title="app/support/page.tsx"
 "use client";
@@ -71,18 +104,21 @@ export default function Support() {
     <main>
       {messages.map((message) => (
         <p key={message.id}>
-          <strong>{message.role} </strong>
+          <strong>{message.role === "user" ? "You" : "Support"} </strong>
           {message.parts.map((part) => part.type === "text" && part.text)}
         </p>
       ))}
-      {error && <p role="alert">{error.message}</p>}
+      {error && <p role="alert">We couldn't finish this reply.</p>}
       <form
         action={(data) => {
-          const text = String(data.get("question")).trim();
-          if (text) void sendMessage({ text });
+          const text = String(data.get("question") ?? "").trim();
+          if (text && !busy) void sendMessage({ text });
         }}
       >
-        <input name="question" aria-label="Question" required />
+        <label>
+          How can we help?
+          <input name="question" required disabled={busy} />
+        </label>
         <button disabled={busy}>Send</button>
       </form>
     </main>
@@ -90,6 +126,18 @@ export default function Support() {
 }
 ```
 
-Open `/support`, sign in, and send a question. The reply should stream into
-the page. Try the same request while signed out to verify that the server
-returns `401 SUBJECT_REQUIRED` before calling the model.
+## Check the result
+
+Sign in, open `/support`, and ask **“How do I track an order?”** You
+should see your message followed by a streaming reply. This agent can
+explain how to track a package. To check a specific order, give it an
+[order lookup tool](/docs/tools#check-the-order-inside-the-tool).
+
+Try again in a signed-out window. In the browser's Network panel, look for
+`401 SUBJECT_REQUIRED` on the POST. The server stops before it calls the
+model. If you get `404 AGENT_UNKNOWN`, check that the last part of the URL
+matches the key in `agents`.
+
+You can now [summarize the ticket in a job](/docs/generate) by importing
+the same `agents` instance. If you need the transcript after the page
+closes, [save the messages](/docs/chat-history) in your app.

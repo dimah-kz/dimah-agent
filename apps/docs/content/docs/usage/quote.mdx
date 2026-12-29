@@ -1,15 +1,19 @@
 ---
 title: Quotes and pricing
-metaTitle: Credit reservations and token pricing
-description: Set a credit hold for each turn and convert the model’s reported input and output tokens into a final charge.
-keywords: [token pricing, quote, toCredits]
+metaTitle: Set credit holds and price token usage
+description: Use quote to reserve credits before a turn and toCredits to calculate the charge when it finishes.
+keywords: [token pricing, quote, toCredits, pricingVersion]
 icon: Calculator
 ---
 
-```ts
+Suppose each customer has a personal budget and your support team also
+has a shared budget for its agent. A single turn counts against both
+limits. Return both budget IDs in the same quote.
+
+```ts title="lib/pricing.ts"
 import type { UsageOptions } from "@dimah-agent/usage";
 
-const pricing: Pick<UsageOptions, "quote" | "toCredits"> = {
+export const pricing: Pick<UsageOptions, "quote" | "toCredits"> = {
   quote: ({ subject, agent }) => ({
     hold: 200,
     pricingVersion: "support-v1",
@@ -24,51 +28,60 @@ const pricing: Pick<UsageOptions, "quote" | "toCredits"> = {
 };
 ```
 
-Spread `...pricing` into [`usage()`](/docs/usage). This example limits each
-user and also caps the total shared by everyone calling the same agent.
+Pass `usage({ client, ...pricing, canReadBudget })` with your
+[database client](/docs/usage/schema) and [read permissions](/docs/usage/budgets#read-over-http).
+These IDs keep the same budgets over time. Include a [month in the ID](/docs/usage#configure-a-monthly-budget)
+if the allowance resets monthly.
 
 ## Reserve credits
 
-`quote({ subject, agent })` can return a value or a promise. Each budget must
-cover the **full** 200 credits. If one falls short, the transaction rolls
-back and the server returns `QUOTA_EXCEEDED`.
+`quote` returns a hold and the budgets that must cover it. It can be
+async if you need to read a user's plan. In the example, each budget
+must have **200 credits available**. If the customer has 500 left but
+the shared budget has 150, the server returns `QUOTA_EXCEEDED` and
+neither balance changes.
 
-| Field            | Rule                                                                         |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `hold`           | Positive safe integer.                                                       |
-| `budgets`        | At least one entry.                                                          |
-| `id`             | A valid [budget ID](/docs/usage/holds), unique within this quote.            |
-| `limit`          | Nonnegative safe integer for that budget.                                    |
-| `pricingVersion` | Optional rate identifier with the same constraints as a budget ID.           |
-| `metadata`       | Optional flat record of up to 16 string pairs and 2,048 UTF-8 bytes of JSON. |
+| Quote field       | Rule                                                                         |
+| ----------------- | ---------------------------------------------------------------------------- |
+| `hold`            | Positive safe integer, reserved in full on each budget.                      |
+| `budgets`         | At least one entry with `id` and `limit`.                                    |
+| `budgets[].id`    | A valid [budget ID](/docs/usage/holds#valid-ids), unique within the quote.   |
+| `budgets[].limit` | Nonnegative safe integer for this budget.                                    |
+| `pricingVersion`  | Optional rate identifier with the same constraints as a budget ID.           |
+| `metadata`        | Optional flat record of up to 16 string pairs and 2,048 UTF-8 bytes of JSON. |
 
-Metadata keys and values follow the same string rules as budget IDs.
-Use references such as job or project IDs. Keep credentials, prompts, and
-personal details out of metadata.
-
-Both callbacks receive `subject`, [trusted context](/docs/agents) as `context`,
-`agent`, `source`, `userMessageId`, `operationId`, `trigger`, `attemptId`,
-`modelId` and `provider`. A string model has no explicit
-provider. The ledger records the model configured at admission. Use `steps`
-at settlement to price changes made by `prepareStep`.
+A successful reservation updates the budget's current limit. Earlier
+holds keep the limit that applied when they started. Metadata keys and
+values follow the same string rules as budget IDs. Use references such
+as project IDs. Keep credentials, prompts, and personal details out.
 
 ## Calculate the charge
 
-`toCredits({ usage, pricingVersion })` receives token totals across steps
-and the version chosen by this attempt's quote. Use that version to look up
-the rates in your app if they change while a turn is running.
-With the example rates, 60 input tokens and 20 output tokens cost 140
-credits. Settlement returns 60 credits to **each** budget.
+The example charges one credit per input token and four per output token.
+For 60 input and 20 output tokens, `toCredits` returns 140. The ledger
+replaces the reservation in each budget in one transaction.
 
-If actual usage costs 250, the ledger adds 50 to each budget, even if this
-takes it past the limit. Set the hold with that possibility in mind.
+| Final charge | Effect on each budget with a 200-credit hold             |
+| ------------ | -------------------------------------------------------- |
+| 140          | Return 60 credits to the available balance.              |
+| 200          | Leave the balance unchanged.                             |
+| 250          | Add 50 to the amount used, even if it exceeds the limit. |
 
-Return a nonnegative safe integer. Invalid amounts raise `QUOTE_INVALID`.
-Choose credit units so each budget's total stays within
-`Number.MAX_SAFE_INTEGER`. If a settlement would exceed that range, the
-ledger rolls back all its changes and leaves the hold liable.
+Choose a hold that accounts for likely input length, tool results, and
+the number of [model steps](/docs/agents#agent-options). A larger hold
+leaves less room for simultaneous turns. A smaller one increases the
+chance that the final charge exceeds the reservation.
+
+Return a nonnegative safe integer from `toCredits`. Invalid amounts raise
+`QUOTE_INVALID`. Choose units that keep every balance within
+`Number.MAX_SAFE_INTEGER`. If a settlement exceeds that range, the
+transaction rolls back and the hold stays liable.
 
 ## Price different models in one turn
+
+If `prepareStep` switches models, each step can have a different rate.
+Pass `toCredits: priceSteps` and implement `lookupRate` with your own
+integer credits per token.
 
 ```ts
 const priceSteps: UsageOptions["toCredits"] = ({ steps, pricingVersion }) =>
@@ -82,32 +95,39 @@ const priceSteps: UsageOptions["toCredits"] = ({ steps, pricingVersion }) =>
   }, 0);
 ```
 
-Pass `toCredits: priceSteps` and supply your own `lookupRate` in integer
-credits per token. The plugin calls `toCredits` once for all reported steps.
-Use either the aggregate usage or the step breakdown to avoid double counting.
+`pricingVersion` comes from this attempt's quote, so a change to your
+prices during generation doesn't have to affect the user. The plugin
+calls `toCredits` once. Price either the aggregate `usage` or the
+individual steps to avoid counting the same tokens twice.
 
 Each entry in `steps` is a `StepUsage` from `@dimah-agent/server`.
 
-| Field                 | Value                                                                    |
-| --------------------- | ------------------------------------------------------------------------ |
-| `stepNumber`          | Zero-based index in generation order.                                    |
-| `provider`, `modelId` | The provider and model the AI SDK used for that step.                    |
-| `usage`               | The step's token counts, including reported cache and reasoning details. |
+| Field                 | Meaning                                                       |
+| --------------------- | ------------------------------------------------------------- |
+| `stepNumber`          | Zero-based index in generation order.                         |
+| `provider`, `modelId` | The provider and model actually used for this step.           |
+| `usage`               | Token counts, including reported cache and reasoning details. |
 
-After an interruption, only completed steps contribute to settlement.
-Step details are available to the callback. History stores the aggregate
-counts and the configured model. A turn still has one hold and one charge.
+Both `quote` and `toCredits` receive `subject`, [`context`](/docs/agents#trusted-turn-context),
+`agent`, `source`, `userMessageId`, `operationId`, `trigger`, `attemptId`,
+`modelId`, and `provider`. These last two describe the configured model.
+A string model has no explicit provider. [History](/docs/usage/history)
+stores the configured model and aggregate counts. Save the step breakdown
+in your app if you need it later.
 
 ## Missing token counts
 
-| Successful turn                                        | Charge                                                      |
-| ------------------------------------------------------ | ----------------------------------------------------------- |
-| At least one input or output count, including zero     | `toCredits` receives the reported totals and steps.         |
-| Both counts missing, default `unreportedUsage: "hold"` | Settle immediately at the quoted hold and skip `toCredits`. |
-| Both counts missing, `unreportedUsage: "toCredits"`    | Let `toCredits` choose a fallback charge.                   |
+A reported zero is a value. A missing count means the provider didn't
+supply that number. Set `unreportedUsage` on `usage()` to handle a
+**successful** turn with no input or output counts.
 
-Set `unreportedUsage` on `usage()`. For a partial report, check individual
-fields in `steps` if missing counts affect your price. Missing totals stay
-null in history and `summary().unreported` counts settlements missing both.
-An [interrupted turn](/docs/usage/holds) with no reported input or output
-counts stays liable until cleanup, under either setting.
+| What the provider reported                         | How the plugin charges                                   |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| At least one input or output count, including zero | Pass totals and steps to `toCredits`.                    |
+| Neither count, default `"hold"`                    | Charge the quoted hold immediately and skip `toCredits`. |
+| Neither count, `"toCredits"`                       | Call `toCredits` so your app can choose a fallback.      |
+
+In the example, a missing individual count contributes zero. Check the
+fields on each step if you need a different rule. Missing totals stay
+`null` in history. An [interrupted turn](/docs/usage/holds#interrupted-turns)
+with no reported counts stays liable until cleanup under either setting.

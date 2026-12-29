@@ -1,0 +1,144 @@
+---
+title: Chat history
+metaTitle: Save AI SDK messages and verify tool approvals
+description: Save the reply your user saw, reload a conversation, and verify tool approvals before the agent continues.
+keywords: [prepareMessages, chat.onEnd, TrustedContinuation, tool approval]
+icon: MessagesSquare
+---
+
+When a customer reopens a ticket, your app knows which replies belong
+to that ticket. The browser can send a list of messages, but it can't
+prove who wrote them. Use two hooks on the [agent](/docs/agents) to keep
+that history on your server.
+
+## Save the assistant message
+
+`chat.onEnd` receives the same assistant message ID as the browser.
+Save `responseMessage` with all its parts so you can also look up pending
+tool calls later.
+
+```ts title="lib/support.ts"
+import type { AgentDefinition } from "@dimah-agent/server";
+
+export const support = {
+  model,
+  chat: {
+    sendReasoning: false,
+    sendSources: true,
+    async onEnd({ subject, agent, userMessageId, responseMessage, outcome }) {
+      if (outcome.status !== "completed") return;
+      await upsertReply(subject.id, agent, userMessageId, responseMessage);
+    },
+  },
+} satisfies AgentDefinition;
+```
+
+In this example, your app saves the user message separately. Implement
+`upsertReply` to find the user's ticket and insert or update a reply by
+`responseMessage.id`. A verified continuation can update an existing
+assistant message. A regenerated answer can have a new ID for the same
+user message.
+
+| `chat` option   | Default | Effect                                                 |
+| --------------- | ------- | ------------------------------------------------------ |
+| `sendReasoning` | `true`  | Include reasoning parts in the UI stream.              |
+| `sendSources`   | `false` | Include sources the provider supplies.                 |
+| `onEnd`         | Unset   | Receive the assistant message and stream outcome once. |
+
+The callback also receives `context`, `attemptId`, `operationId`,
+`isContinuation`, `isAborted`, and the SDK's optional `finishReason` and
+`isCancelled`. The server keeps reading if the response reader disconnects.
+A request abort can still interrupt generation, so check `outcome` before
+marking a reply complete.
+
+The stream waits for `onEnd`. If a save fails, [`onError`](/docs/errors#server-reporting)
+receives the `chatEnd` phase. This leaves any usage charge intact.
+The usage ledger stores no messages.
+
+## Trusted history
+
+Use `prepareMessages` to replace earlier browser messages with the ones
+you saved. This example handles ordinary questions and regenerations.
+
+```ts
+import type { AgentDefinition } from "@dimah-agent/server";
+
+const prepareMessages: AgentDefinition["prepareMessages"] = async ({
+  subject,
+  agent,
+  messages,
+}) => {
+  const current = messages.findLast((message) => message.role === "user")!;
+  const earlier = await loadEarlierMessages(subject.id, agent, current.id);
+  return [...earlier, current];
+};
+```
+
+Your `loadEarlierMessages` function must check ticket ownership and return
+the messages **before** the current question. For a regeneration, use the
+saved question too if its text must match the original. Treat client
+metadata and tool results as untrusted.
+
+The hook runs after [`authorize`](/docs/agents#agent-access) and before
+plugins reserve credits. It also receives `context`, `trigger`, and
+`request`. You can add trusted system instructions here. The server checks
+the returned UI messages again and requires the last user ID to stay the
+same. [Jobs](/docs/generate) skip this hook.
+
+## Continue a tool call
+
+Suppose `issueRefund` uses the AI SDK's `needsApproval`. The model
+proposes a refund, the UI asks for confirmation, and a staff member
+approves. Before executing anything, check that the decision refers to the
+exact refund you saved.
+
+```ts
+import type { AgentDefinition } from "@dimah-agent/server";
+
+const prepareMessages: AgentDefinition["prepareMessages"] = async ({
+  subject,
+  agent,
+  trigger,
+  messages,
+}) => {
+  if (trigger !== "continue") {
+    return loadChatHistory(subject.id, agent, messages);
+  }
+
+  const step = await verifyPendingStep({ subject, agent, messages });
+  return { messages: step.history, operationId: step.id };
+};
+```
+
+Here `loadChatHistory` returns the ordinary history array. Implement
+`verifyPendingStep` in your app using your saved messages.
+
+1. Find the pending step for this user, agent, and user message. Reject
+   missing, stale, or unrelated calls.
+2. Check each call ID, tool name, original input, and decision. For a
+   refund, verify the order, amount, and the approver's permission.
+3. Rebuild the messages from those records. Return the verified history
+   and one stable operation ID for this step, including on retries.
+
+This object is a `TrustedContinuation`. Simply returning the browser's
+messages inside it would let the caller supply their own approval.
+
+### What the server checks
+
+The server derives `continue` from a submitted assistant step with approval
+responses or tool results. The AI SDK checks that the step is complete.
+Pending approvals and preliminary outputs cannot resume it. When
+regenerating an answer, omit the final assistant tool step as the SDK does.
+
+Unverified continuations and outstanding approval responses in ordinary
+history return `403 CONTINUATION_FORBIDDEN` before tools open. After
+`connect`, the server validates static tool parts against their schemas.
+Validate dynamic parts in your app. A schema failure releases the hold.
+
+The SDK applies `toModelOutput` when converting verified tool results for
+the model. Return JSON-safe results for the browser too. For example,
+convert a `BigInt` to a string before returning it. Usage collection can
+continue even if the UI stream fails to encode a result.
+
+With [`usage()`](/docs/usage/holds), each continuation reserves its own
+credits. Replaying a settled step ID cannot execute the tool again.

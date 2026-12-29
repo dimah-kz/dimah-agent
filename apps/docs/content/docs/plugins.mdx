@@ -1,25 +1,39 @@
 ---
 title: Plugins
 metaTitle: Server plugins and custom HTTP endpoints
-description: Use plugin hooks to check access, record usage and add typed methods or HTTP endpoints to the agent server.
+description: A plugin adds shared checks, server methods, or HTTP endpoints to a dimahAgent instance.
 keywords: [plugin hooks, createAgentEndpoint, HTTP routes]
 icon: Puzzle
 ---
 
-```ts
-const agents = dimahAgent({
+If one agent needs a plan check, put it in [`authorize`](/docs/agents#agent-access).
+If every chat and job needs to reserve credits, install the
+[usage plugin](/docs/usage) once.
+
+```ts title="lib/agents.ts"
+import { dimahAgent } from "@dimah-agent/server";
+import { credits } from "./credits";
+
+export const agents = dimahAgent({
   resolveSubject,
   agents: { support: { model } },
-  plugins: [usage({ client, quote, toCredits, canReadBudget })],
+  plugins: [credits],
 });
 ```
 
-The [usage plugin](/docs/usage) adds `agents.usage` and a budget route.
-Only the server starts the model.
+Here `credits` is the [configured `usage()` plugin](/docs/usage#configure-a-monthly-budget).
+It adds methods under `agents.usage` and a route for reading a budget.
+Only the server starts the model. A plugin can stop a turn before it starts.
 
 ## Infer the subject and context
 
+Pass a factory when a plugin needs fields from your app's session. In
+this example, everyone in an organization shares the same budget.
+
 ```ts
+import { dimahAgent } from "@dimah-agent/server";
+import { usage } from "@dimah-agent/usage";
+
 const agents = dimahAgent({
   async resolveSubject({ request }) {
     const user = await currentUser(request);
@@ -46,42 +60,65 @@ const agents = dimahAgent({
 });
 ```
 
-Supply a typed `currentUser` lookup and your [usage client](/docs/usage/schema).
-The factory runs once during setup. Keep its parameter so TypeScript can
-infer the subject from `resolveSubject` and any [context](/docs/agents)
-from `resolveContext` in `quote` and `toCredits`.
-`_config.agentNames` lists the registered names.
+Supply your typed `currentUser` lookup, the organization's plan, and a
+[usage client](/docs/usage/schema). The factory runs once during setup.
+Keep its parameter so TypeScript can infer `subject` and any
+[turn context](/docs/agents#trusted-turn-context) in the nested callbacks.
+`_config.agentNames` contains the registered names.
 
-An array works for existing plugins. If you create the plugin separately,
-pass its subject type explicitly, for example
-`usage<{ id: string, orgId: string, plan: string }>({...})`.
+If you create `credits` in a separate file, pass the type explicitly to
+`usage<Subject>(...)` and install it with the array form above.
 
 ## Turn hooks
 
-| Hook             | When it runs                                                           |
-| ---------------- | ---------------------------------------------------------------------- |
-| `admit`          | Before tool setup. Throw an `AgentError` to deny the turn.             |
-| `beforeProvider` | After the tool check, just before generation.                          |
-| `settle`         | When the AI SDK reports usage.                                         |
-| `release`        | When a later plugin denies admission or setup fails before generation. |
-| `abandon`        | When generation fails or stops without a usage report.                 |
+An app plugin can implement just the hooks it needs. For example, to
+record how many model steps each turn took, add this plugin to `plugins`.
 
-Hooks receive `subject`, `context`, `agent`, `modelId`, `provider`, `source`,
-`userMessageId`, `operationId`, `trigger` and the HTTP `request` when present.
-Each attempt gets its own `attemptId`, even when a retry uses the same
-[operation ID](/docs/usage/holds). `settle` also receives aggregate
-`usage` and an ordered array of [completed steps](/docs/usage/quote).
+```ts
+import type { AgentPlugin } from "@dimah-agent/server";
 
-The server runs `admit`, `beforeProvider`, and `settle` in plugin order.
-If admission stops, only plugins that passed admission receive `release`.
-Both `release` and `abandon` run in reverse order. A failure during
-`settle`, `release`, or `abandon` still lets the remaining hooks run.
+const metrics = {
+  id: "metrics",
+  hooks: {
+    settle({ agent, attemptId, steps }) {
+      console.info({ agent, attemptId, completedSteps: steps.length });
+    },
+  },
+} satisfies AgentPlugin;
+```
 
-The documented hook order and fields on `AgentPlugin`, `TurnContext` and
-`SettleContext` are public contracts for app code. Treat their inputs as
-read-only. Storage writes and transaction details stay internal to usage.
+| Hook             | When it runs                                               |
+| ---------------- | ---------------------------------------------------------- |
+| `admit`          | Before tool setup. Throw an `AgentError` to deny the turn. |
+| `beforeProvider` | After tool checks, just before the AI SDK runs.            |
+| `settle`         | On success or when interrupted work has reported usage.    |
+| `release`        | Setup stopped before any model call or tool execution.     |
+| `abandon`        | Work started and stopped without a usage report.           |
+
+The server calls `admit`, `beforeProvider`, and `settle` in installation
+order. It calls `release` and `abandon` in reverse order. If a plugin
+denies admission, only earlier plugins receive `release`. A failure during
+`settle`, `release`, or `abandon` still lets the other hooks run.
+
+### Hook inputs
+
+Each hook receives a read-only `TurnContext`. The public types
+`AgentPlugin`, `TurnContext`, and `SettleContext` come from
+`@dimah-agent/server`.
+
+| Fields                                      | Meaning                                                                                                   |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `subject`, `context`, `agent`               | The caller, trusted app data, and agent name.                                                             |
+| `source`, `trigger`, `request`              | How the turn started. Only chat has an HTTP request.                                                      |
+| `userMessageId`, `operationId`, `attemptId` | The original message, [operation](/docs/usage/holds#retry-or-start-a-new-operation), and current attempt. |
+| `modelId`, `provider`                       | The configured model and provider, when known.                                                            |
+| `usage`, `steps`                            | Totals and ordered [step details](/docs/usage/quote#price-different-models-in-one-turn) on `settle` only. |
 
 ## Endpoints
+
+Use `createAgentEndpoint` when a browser needs to call your plugin.
+For a method used only by server code, return it under the plugin's `api`
+property. It will be available at `agents[plugin.id]`.
 
 ```ts
 import { createAgentEndpoint } from "@dimah-agent/server";
@@ -97,11 +134,12 @@ const account = {
 ```
 
 Add `account` to `plugins` and export the [GET handler](/docs/handler).
-`GET /api/agent/account/me` resolves the subject before calling the endpoint.
+`GET /api/agent/account/me` resolves the subject before calling the
+endpoint. Check access to any requested resources inside the endpoint.
 
-Use a unique plugin ID of up to 63 lowercase letters, digits, or hyphens,
-starting with a letter. The instance reserves `handler`, `api`, `routes`, and
-`$ERROR_CODES`. Each endpoint path must begin with the plugin's own ID segment.
+Each plugin needs a unique ID of up to 63 lowercase letters, digits, or
+hyphens, starting with a letter. The instance reserves `handler`, `api`,
+`routes`, and `$ERROR_CODES`. Each endpoint path begins with its plugin ID.
 
 ### Match paths
 
@@ -113,22 +151,21 @@ const read = createAgentEndpoint(
 );
 ```
 
-With a plugin ID of `files`, a request to `GET /api/agent/files/dir/report`
-gives the handler `params.path === "dir/report"`. TypeScript infers the
-parameter names from the path. The router keeps percent-encoded values intact.
+With plugin ID `files`, `GET /api/agent/files/dir/report` gives the
+handler `params.path === "dir/report"`. TypeScript infers parameter names
+from the path. The router preserves percent-encoded values.
 
-| Pattern         | Matched path below the base path   | Parameter                      |
-| --------------- | ---------------------------------- | ------------------------------ |
-| `/files/:id`    | Exactly one segment after `/files` | `params.id`                    |
-| `/files/:path+` | One or more segments               | `params.path`                  |
-| `/files/:id?`   | Zero or one segment                | `params.id` can be undefined   |
-| `/files/*`      | Zero or one segment                | `params["0"]` can be undefined |
+| Pattern         | Segments after `/files` | Parameter                      |
+| --------------- | ----------------------- | ------------------------------ |
+| `/files/:id`    | Exactly one             | `params.id`                    |
+| `/files/:path+` | One or more             | `params.path`                  |
+| `/files/:id?`   | Zero or one             | `params.id` can be undefined   |
+| `/files/*`      | Zero or one             | `params["0"]` can be undefined |
 
-The `Allow` header follows the same matching rules as the better-call router.
-With better-call 1.4.9, a trailing `*` matches at most one segment.
-Use `:path+` for a nested path such as `dir/report`. Keep the trailing slash
-consistent with the registered path.
+The `Allow` header uses the same matching rules. With better-call 1.4.9,
+use `:path+` for nested paths and keep the trailing slash consistent
+with the registered path.
 
-The server reserves `POST /:agent` for chat. A plugin POST pattern that can
-also match its namespace root fails at setup. Use `/files/:path+` to require
-a path after `/files`.
+The server reserves `POST /:agent` for chat. A plugin POST pattern that
+can match `/files` itself conflicts with that route and fails at setup.
+Use `/files/:path+` to require at least one more segment.

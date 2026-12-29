@@ -17,20 +17,22 @@ const STATUS = { ...SERVER_ERROR_STATUS, ...USAGE_ERROR_STATUS };
 export const WHEN = {
   SUBJECT_REQUIRED:
     "The caller has no session or the subject ID is missing or invalid.",
-  AGENT_UNKNOWN: "The agent name is unregistered or invalid.",
+  AGENT_UNKNOWN: "The agent name is invalid or missing from `agents`.",
   AGENT_FORBIDDEN: "The agent's `authorize` callback denied this turn.",
   ROUTE_NOT_FOUND: "No route matches the request path.",
   MESSAGE_ID_REQUIRED:
     "The user message ID or job `idempotencyKey` is missing or invalid.",
   OPERATION_ID_REQUIRED:
-    "An operation ID is invalid or a regeneration has no operation ID or target message ID.",
-  CONTINUATION_FORBIDDEN: "The server could not verify a tool continuation.",
+    "The operation ID is invalid or a regeneration lacks both `operationId` and `messageId`.",
+  CONTINUATION_FORBIDDEN:
+    "A tool step is incomplete or its approval or result could not be verified.",
   INVALID_BODY: "The JSON, trigger, message list, or query is invalid.",
   REQUEST_TOO_LARGE: "The request exceeds `maxRequestBodySize`.",
   UNSUPPORTED_MEDIA_TYPE: "The request needs `Content-Type: application/json`.",
   METHOD_NOT_ALLOWED: "The route does not accept this HTTP method.",
   STREAM_NOT_RESUMABLE: "The client requested `resume-stream`.",
-  PROVIDER_ERROR: "The model call failed.",
+  PROVIDER_ERROR:
+    "The model call failed or the job received invalid structured output.",
   TURN_TIMEOUT: "The deadline for a turn elapsed.",
   TURN_ABORTED: "The caller cancelled the turn.",
   CONFIGURATION_ERROR:
@@ -38,8 +40,9 @@ export const WHEN = {
   SETTLEMENT_FAILED: "A settlement hook failed after generation.",
   INTERNAL_ERROR: "An unexpected error occurred while processing the request.",
   QUOTA_EXCEEDED: "A budget cannot cover the full hold.",
-  TURN_IN_PROGRESS: "A turn with the same key is still open.",
-  TURN_SETTLED: "The ledger already settled this turn.",
+  TURN_IN_PROGRESS:
+    "Another attempt is open for this operation or source message.",
+  TURN_SETTLED: "The ledger already settled this operation.",
   STORE_UNAVAILABLE:
     "The ledger operation failed or the schema version differs.",
   QUOTE_INVALID:

@@ -7,6 +7,7 @@
     "---Server---",
     "agents",
     "handler",
+    "chat-history",
     "generate",
     "tools",
     "mcp",

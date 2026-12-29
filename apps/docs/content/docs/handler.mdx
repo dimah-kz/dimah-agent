@@ -1,10 +1,14 @@
 ---
 title: HTTP handler
-metaTitle: HTTP handler for streaming AI SDK chat
-description: Route useChat requests to a named agent, validate messages and stream the response with agents.handler.
-keywords: [useChat, DefaultChatTransport, UI message stream]
+metaTitle: Streaming chat with agents.handler and useChat
+description: The HTTP handler accepts AI SDK chat messages and streams the named agent’s reply back to useChat.
+keywords: [useChat, DefaultChatTransport, UI message stream, regenerate]
 icon: Globe
 ---
+
+Mount `agents.handler` once for all your agents. It takes a web `Request`
+and returns a `Promise<Response>`. In the Next.js App Router, export it
+from a catch-all route.
 
 ```ts title="app/api/agent/[...path]/route.ts"
 import { agents } from "@/lib/agents";
@@ -13,11 +17,34 @@ export const POST = agents.handler;
 export const GET = agents.handler;
 ```
 
-`POST` serves chat. Export `GET` when a plugin adds a read endpoint, such as
-[the budget route](/docs/usage/budgets). `agents.routes` lists the mounted
-methods and paths, including plugin routes.
+`POST` handles chat. You only need `GET` for plugins that serve reads,
+such as [the budget endpoint](/docs/usage/budgets#read-over-http).
+Inspect `agents.routes` in server code to see every method and path.
+
+## Connect a chat page
+
+```ts title="hooks/use-support-chat.ts"
+"use client";
+
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
+
+const transport = new DefaultChatTransport({ api: "/api/agent/support" });
+
+export function useSupportChat() {
+  return useChat({ transport });
+}
+```
+
+Pass this transport to `useChat` in a client component or a custom hook.
+The last URL segment selects the [agent](/docs/agents). See the
+[quickstart](/docs/quickstart#send-a-message) for a complete form.
 
 ## Request
+
+`DefaultChatTransport` builds the request for you. If you're writing a
+custom client, include the credentials your session lookup expects and
+send JSON like this.
 
 ```http
 POST /api/agent/support HTTP/1.1
@@ -29,151 +56,79 @@ Content-Type: application/json
     {
       "id": "msg_1",
       "role": "user",
-      "parts": [{ "type": "text", "text": "Where is the setup guide?" }]
+      "parts": [{ "type": "text", "text": "Where is my order?" }]
     }
   ]
 }
 ```
 
-`DefaultChatTransport` builds this body for `useChat`. For a custom client,
-send the session credentials your app reads in `resolveSubject`.
+| Field           | How the server uses it                                                             |
+| --------------- | ---------------------------------------------------------------------------------- |
+| `messages`      | Validates the UI messages with the AI SDK. Browser `system` messages are rejected. |
+| `messages[].id` | Uses the last user message ID for a normal submit. Keep it on retries.             |
+| `id`            | Identifies the chat. Many user messages can share this chat ID.                    |
+| `trigger`       | Defaults to `submit-message`. Send `regenerate-message` for a new answer.          |
+| `messageId`     | Identifies the assistant reply to regenerate.                                      |
+| `operationId`   | Overrides `messageId` as the key for a regeneration.                               |
 
-| Field           | Rule                                                                                           |
-| --------------- | ---------------------------------------------------------------------------------------------- |
-| `messages`      | Must pass the AI SDK's `validateUIMessages` check.                                             |
-| `messages[].id` | The last user message identifies the turn. Keep its ID on retries.                             |
-| `trigger`       | Defaults to `submit-message`. Use `regenerate-message` for a fresh answer.                     |
-| `operationId`   | On regeneration, use a stable ID for the requested answer. Defaults to the target `messageId`. |
+The default request limit is 1 MiB, including history. For a larger body,
+change [`maxRequestBodySize`](/docs/agents#instance-options) or send less
+history and load earlier messages in your app. `resume-stream` returns
+`409 STREAM_NOT_RESUMABLE`.
 
-The top-level `id` identifies a chat, which can contain many turns.
-`resume-stream` returns `409 STREAM_NOT_RESUMABLE`.
+## Response
+
+On success, `useChat` consumes the UI message stream. Read
+`x-dimah-attempt-id` from the response headers to trace this request
+in your [server logs](/docs/errors#server-reporting) or [usage history](/docs/usage/history).
+
+A custom client should check `response.ok` before reading the stream.
+For example, a signed-out request returns a `401` with a
+[JSON error](/docs/errors). Once streaming starts, a later failure can
+only reach the stream or the server's `onError` callback.
 
 ## Regenerate an answer
+
+Use `regenerate` from `useChat` with the ID of the reply the user selected.
 
 ```ts
 await regenerate({ messageId: assistant.id });
 ```
 
-Pass the target assistant ID to the AI SDK's `regenerate`. For multiple
-intentional regenerations of the same target, pass
-`regenerate({ messageId: assistant.id, body: { operationId } })` with a
-distinct ID per action. Save that ID for retries. Omitting both IDs returns
-`400 OPERATION_ID_REQUIRED`. A normal submit always uses the last user message
-ID. See [retry rules](/docs/usage/holds).
+If the user can request several new answers to the same message, give each
+click its own ID. Save that value so a network retry can reuse it.
+
+```ts
+const operationId = crypto.randomUUID();
+await regenerate({ messageId: assistant.id, body: { operationId } });
+```
+
+Omitting both IDs returns `400 OPERATION_ID_REQUIRED`. With the usage
+plugin, each new operation can incur a charge. A retry of a settled
+operation returns [`TURN_SETTLED`](/docs/usage/holds#retry-or-start-a-new-operation).
 
 ## Trusted history
 
-```ts
-const support = {
-  model,
-  instructions: "Answer from the support handbook.",
-  async prepareMessages({ messages, subject }) {
-    const current = messages.findLast((message) => message.role === "user")!;
-    const history = await loadHistoryForUser(subject.id, current.id);
-    return [...history, current];
-  },
-} satisfies AgentDefinition;
-```
+The AI SDK checks message structure. A browser can still send an invented
+assistant reply or tool result. Use [`prepareMessages`](/docs/chat-history#trusted-history)
+to load the conversation that belongs to the signed-in user.
 
-Import `AgentDefinition` from `@dimah-agent/server`. The app's
-`loadHistoryForUser` checks ownership and loads the preceding messages.
-The server rejects browser messages with the `system` role before calling
-this hook. By default it forwards the other validated messages. Treat
-browser-supplied assistant messages, tool results and metadata as untrusted.
+### Save the assistant message
 
-The hook also receives `agent`, `context`, `trigger` and `request`. It can supply trusted
-system context. Its result must pass UI message validation and preserve
-the last user message ID. A failed check stops admission. Jobs skip this hook.
+Use [`chat.onEnd`](/docs/chat-history#save-the-assistant-message) to save the
+message with the same ID the browser receives. Store the transcript in
+your app so a later job can summarize it.
 
-## Save the assistant message
+### Continue a tool call
 
-```ts
-const support = {
-  model,
-  chat: {
-    sendReasoning: false,
-    sendSources: true,
-    async onEnd({ subject, agent, userMessageId, responseMessage, outcome }) {
-      if (outcome.status !== "completed") return;
-      await upsertReply(subject.id, agent, userMessageId, responseMessage);
-    },
-  },
-} satisfies AgentDefinition;
-```
-
-Implement `upsertReply` in your app. With `chat.onEnd`, the SDK gives the
-browser and your callback the same assistant message ID. A verified
-continuation updates the existing message. Save pending tool calls from this
-server-side message to check the next request.
-
-| Option          | Default | Effect                                                    |
-| --------------- | ------- | --------------------------------------------------------- |
-| `sendReasoning` | `true`  | Include reasoning parts in the UI stream.                 |
-| `sendSources`   | `false` | Include source parts supplied by the provider.            |
-| `onEnd`         | Unset   | Receive the SDK response message and stream outcome once. |
-
-The callback also receives `context`, `attemptId`, `operationId`,
-`isContinuation`, `isAborted`, and the SDK's optional `finishReason` and
-`isCancelled`. The stream awaits the callback. A persistence failure reaches
-[onError](/docs/errors) with phase `chatEnd` and leaves the charge intact.
-The server keeps reading the stream if the response reader disconnects.
-A request abort can still interrupt generation. Check the outcome before
-saving a complete answer. The usage ledger stores no chat messages.
-
-Return JSON-safe tool results to the UI. A `toModelOutput` converter changes
-what the model reads. It cannot serialize a `BigInt` for the browser. If
-encoding fails, the server continues to collect usage from the model.
-
-## Continue a tool call
-
-```ts
-const support = {
-  model,
-  connect,
-  policy,
-  async prepareMessages({ subject, agent, trigger, messages }) {
-    if (trigger !== "continue") return loadChatHistory(subject.id, messages);
-    const step = await verifyPendingStep({ subject, agent, messages });
-    return { messages: step.history, operationId: step.id };
-  },
-} satisfies AgentDefinition;
-```
-
-For tools with `needsApproval`, submit the AI SDK approval response through
-the usual transport. The server derives `continue` from an approval response
-or a tool result in the final assistant step of a submit. The SDK checks that
-the step is complete. A pending approval or preliminary
-tool output cannot resume generation. For regeneration, omit the assistant's
-final tool step as the SDK does. Sending `continue` as the request
-trigger is invalid.
-
-Implement `verifyPendingStep` in the app. Check ownership, agent, user message,
-pending call IDs, tool names, original inputs and each decision against server
-records. Rebuild the history from those records and give the step one stable ID
-across retries. Never wrap the browser's messages in a trusted result.
-Reject unknown or stale calls. For other turns, `loadChatHistory` supplies
-the ordinary message array.
-
-Continuations require a `TrustedContinuation` result from `prepareMessages`.
-Unverified continuations and approval responses in ordinary history return
-`403 CONTINUATION_FORBIDDEN` before tools open. After connecting tools, the
-server checks static tool parts against their SDK schemas. Validate dynamic
-tool parts in your app. A failed schema check releases the reservation.
-The SDK applies the available tools'
-`toModelOutput` converters to that history. With usage enabled, each
-verified step reserves its own credits and reusing a settled ID cannot
-execute the tool again.
-
-## Response
-
-A successful response streams directly to `useChat`. Its `x-dimah-attempt-id`
-header identifies this attempt in [usage history](/docs/usage/history).
-Before streaming, the handler can return [a JSON error](/docs/errors). Check `response.ok` before
-reading the stream in a custom client.
+Send approval responses and tool results with the normal chat transport.
+The server detects a continuation from the final assistant step. Your app
+must [verify the pending call](/docs/chat-history#continue-a-tool-call).
+Sending `"continue"` in the request's `trigger` field is invalid.
 
 ## Custom path
 
-Set `basePath` on the [instance](/docs/agents) and update both the route mount
-and the transport URL. For `basePath: "/api/chat"`, mount at
-`app/api/chat/[...path]/route.ts` and send messages to `/api/chat/support`.
-The path must start with `/` and contain a name.
+For `basePath: "/api/chat"`, mount the handler at
+`app/api/chat/[...path]/route.ts` and point the transport at
+`/api/chat/support`. Update all three together. The base path must start
+with `/` and include a path name.

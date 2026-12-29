@@ -1,10 +1,14 @@
 ---
 title: Background jobs
 metaTitle: Background jobs with agents.api.generate
-description: Run a named agent from server code with an idempotency key and read its text, structured output and token usage.
-keywords: [generateText, structured output, idempotency]
+description: Call an agent directly from server code and get back text, token usage, and an optional typed result.
+keywords: [generateText, structured output, idempotencyKey]
 icon: Cpu
 ---
+
+When a ticket closes, your worker can ask the same `support` agent that
+answered the customer to write a handoff for the next shift. Pass the
+saved conversation and the user it belongs to.
 
 ```ts title="jobs/summary.ts"
 import { agents } from "@/lib/agents";
@@ -17,7 +21,7 @@ export async function summarize(job: {
   const { attemptId, text, usage } = await agents.api.generate({
     agent: "support",
     subject: { id: job.userId },
-    prompt: "Summarize this ticket:\n" + job.transcript,
+    prompt: "Summarize this ticket for the next shift.\n" + job.transcript,
     idempotencyKey: job.id,
     abortSignal: AbortSignal.timeout(30000),
   });
@@ -26,39 +30,43 @@ export async function summarize(job: {
 }
 ```
 
-The job supplies a trusted subject directly. The server skips both
-`resolveSubject` and `resolveContext`
-and applies the same [turn checks](/docs/turn) as a chat request, including
-`authorize` with `trigger: "generate"`.
-
-TypeScript infers the allowed names from the keys in `agents`. Keep those
-keys literal for autocomplete. A registry typed as `Record<string, ...>`
-accepts any string at compile time. The server checks every name at runtime.
-Use `Parameters<typeof agents.api.generate>[0]` for the job input type,
-including the fields returned by `resolveSubject`.
+Use a job ID that stays the same if the queue delivers the job twice.
+Save the summary with that ID if a retry needs to retrieve it. The
+[usage plugin](/docs/usage) can prevent a second charge, but it doesn't
+keep the generated text.
 
 ## Input
 
-| Field            | Value                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------- |
-| `agent`          | A name defined on the server.                                                               |
-| `subject`        | The caller with a nonempty `id` and any fields your callbacks need.                         |
-| `context`        | Required when [resolveContext](/docs/agents) is configured. Supply its trusted result type. |
-| `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.                        |
-| `output`         | Optional AI SDK output specification. TypeScript infers the parsed result.                  |
-| `idempotencyKey` | A nonempty string unique to the logical turn.                                               |
-| `abortSignal`    | Optional cancellation signal. The earliest signal or agent deadline wins.                   |
+The worker calls `agents.api.generate` without an HTTP request.
+It supplies the trusted values that `resolveSubject` and `resolveContext`
+would read in chat. The agent's `authorize` callback still runs, with
+`trigger: "generate"`, followed by the same [plugin and tool checks](/docs/turn).
 
-Set system instructions on the agent. The SDK checks message shapes and
-pairs tool results and approvals with prior requests before a reservation.
-Every pending client tool call needs a result or a matching approval response
-in the final tool message.
-Use `attemptId` to [inspect the reservation](/docs/usage/history). A cancelled
-job throws `TURN_ABORTED` or `TURN_TIMEOUT`. Cancellation before generation
-releases the hold. After generation starts, [completed steps](/docs/usage/holds)
-can still incur charges.
+| Field            | What to pass                                                                                                         |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `agent`          | A key from the server's `agents` object.                                                                             |
+| `subject`        | The caller's `id` and any other fields your callbacks need.                                                          |
+| `context`        | The trusted [context](/docs/agents#trusted-turn-context) for this job. Required when you configure `resolveContext`. |
+| `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.                                                 |
+| `idempotencyKey` | A nonblank string unique to this operation.                                                                          |
+| `output`         | Optional AI SDK specification for a structured result.                                                               |
+| `abortSignal`    | Optional signal for cancellation.                                                                                    |
+
+Set system instructions on the [agent](/docs/agents). For a message array,
+the SDK checks message shapes and matches tool results and approvals to
+earlier calls before reserving credits. Each pending client tool call needs
+a result or a matching approval response in the final tool message.
+
+TypeScript infers the valid names from the agent keys. Keep those keys
+literal for autocomplete. A registry typed as `Record<string, ...>` accepts
+any string at compile time. The server checks every name at runtime.
+Use `Parameters<typeof agents.api.generate>[0]` for the job input type.
 
 ## Structured output
+
+If your queue routes urgent tickets differently, ask for a priority along
+with the summary. Use this call in place of the text-only one above. The
+example uses Zod and a model that supports structured output.
 
 ```ts
 import { Output } from "ai";
@@ -67,7 +75,7 @@ import { z } from "zod";
 const result = await agents.api.generate({
   agent: "support",
   subject: { id: job.userId },
-  prompt: job.transcript,
+  prompt: "Summarize and prioritize this ticket.\n" + job.transcript,
   idempotencyKey: job.id,
   output: Output.object({
     schema: z.object({
@@ -77,28 +85,38 @@ const result = await agents.api.generate({
   }),
 });
 
-const priority = result.output.priority;
+const { priority, summary } = result.output;
 ```
 
-Use a model that supports the requested format. Supply the output
-specification in trusted job code. The AI SDK validates the result and
-infers `priority` as `"low" | "normal" | "high"`. You can also use
-`Output.array` or `Output.choice`. The original `text`, `usage` and
-`attemptId` remain available. Omit `output` for the usual text result.
+The AI SDK validates the result. TypeScript infers `priority` as
+`"low" | "normal" | "high"`. You can also use `Output.array` or
+`Output.choice`. The result still includes `text`, `usage`, and `attemptId`.
+Only jobs accept `output`.
 
-When the SDK cannot parse a structured result or a tool loop stops without
-the requested output, the job throws `PROVIDER_ERROR` with `retryable: false`.
-Reported usage still counts. Inspect the [attempt](/docs/usage/history)
-before starting a new operation.
+If parsing fails or the tool loop ends without the requested output,
+the job throws `PROVIDER_ERROR` with `retryable: false`. Reported usage
+still counts. Check the [attempt](/docs/usage/history#find-an-attempt)
+before starting another operation.
 
 ## Retries
 
-The job key becomes both `operationId` and `userMessageId` with `source: "job"`.
-A chat message with the same ID has a separate reservation.
-An agent's `maxRetries` controls provider retries within one step.
-Those calls share the current reservation. Reuse the key when retrying the same job. With [usage](/docs/usage/holds),
-an open turn throws `TURN_IN_PROGRESS` and a completed one throws `TURN_SETTLED`.
-Store the result in your job system if you need to retrieve it later.
+There are two places a retry can happen.
 
-The server requires a key even without the plugin. In that case it keeps no
-ledger, so the job runner must handle duplicate calls.
+- **Inside a model step.** The agent's `maxRetries` controls provider
+  retries. These share the current attempt and reservation.
+- **In your queue.** Delivering the job again starts a new attempt.
+  Reuse `idempotencyKey` for the same work. Use a new key for a new
+  summary, even on the same ticket.
+
+The key becomes both `operationId` and `userMessageId` with `source: "job"`.
+A chat can use the same string independently. With [usage enabled](/docs/usage/holds),
+an open operation throws `TURN_IN_PROGRESS` and a settled one throws
+`TURN_SETTLED`. Without the plugin the key is still required, and your
+job runner handles duplicate deliveries.
+
+## Cancellation
+
+The first of `abortSignal` and the agent's deadline stops the SDK call.
+A cancelled job throws `TURN_ABORTED` or `TURN_TIMEOUT`. If no model call
+or tool execution has started, the reservation is released. Otherwise
+[completed steps can still incur charges](/docs/usage/holds#interrupted-turns).

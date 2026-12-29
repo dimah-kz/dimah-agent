@@ -1,6 +1,5 @@
 import type { InferPageType } from "fumadocs-core/source";
 import { getPosts } from "@/lib/blog";
-import { absolutizeMarkdownUrls } from "@/lib/llm-intro";
 import { blogAuthors, blogSource } from "@/lib/source";
 import { appName, blogImageRoute, blogRoute, rssRoute } from "@/lib/shared";
 import { getSiteUrl } from "@/lib/site-url";
@@ -76,20 +75,6 @@ ${blogDescription}
 
 ${blogNoteLines(origin).join("\n")}
 `;
-}
-
-export async function getBlogLLMText(page: BlogPage) {
-  const processed = await page.data.getText("processed");
-  const origin = getSiteUrl().origin;
-  const absolute = absolutizeMarkdownUrls(processed, origin);
-
-  return [
-    `# ${page.data.title} (${origin}${page.url})`,
-    page.data.description,
-    absolute,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
 }
 
 export const blogTagsDescription =

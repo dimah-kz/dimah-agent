@@ -1,8 +1,8 @@
 import { cacheLife } from "next/cache";
 import { notFound } from "next/navigation";
-import { getBlogIndexLLMText, getBlogLLMText } from "@/lib/blog-content";
+import { getBlogIndexLLMText } from "@/lib/blog-content";
 import { markdownPageHeaders } from "@/lib/llm-intro";
-import { blogSource } from "@/lib/source";
+import { blogSource, getLLMText } from "@/lib/source";
 import { blogRoute } from "@/lib/shared";
 
 export async function GET(
@@ -31,7 +31,7 @@ async function pageMarkdown(slug: string[] | undefined) {
 
   return {
     htmlPath: page.url,
-    text: await getBlogLLMText(page),
+    text: await getLLMText(page),
   };
 }
 

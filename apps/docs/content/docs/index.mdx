@@ -1,43 +1,61 @@
 ---
 title: Overview
 metaTitle: Named agents for chat and background jobs
-description: dimah-agent is a TypeScript backend for named agents built on the Vercel AI SDK.
+description: dimah-agent is a TypeScript backend for running the same AI SDK agent in chat and background jobs.
 keywords: [agent backend, tool permissions, credit limits]
 icon: BookOpen
 ---
 
-Give a support chat and a background job the same agent name. When you
-change the model or the tools a caller can use, both pick up the change.
+A customer asks for help in chat. When the conversation ends, a background
+job summarizes the ticket for the next person on your team. Both can use
+the same `support` agent.
 
-```ts title="lib/agents.ts"
-import { dimahAgent } from "@dimah-agent/server";
+On your server, you choose a model, decide who can run `support`, and
+specify which tools each caller can use. Change a permission once and
+it applies to the next chat message and the next job.
 
-export const agents = dimahAgent({
-  resolveSubject,
-  agents: {
-    support: {
-      model,
-      connect,
-      policy: () => ({ tools: ["search_code"] }),
-    },
-  },
-});
-```
-
-The browser sends messages to `/api/agent/support`. Your server reads the
-session in `resolveSubject` and loads tools in `connect`. Even if it loads
-both `search_code` and `create_issue`, the [tool policy](/docs/tools) above
-gives the model only `search_code` on every step.
+<Cards>
+  <Card
+    title="Build a support chat"
+    href="/docs/quickstart"
+    description="Connect a Next.js page to your agent or try the local demo without a provider key."
+  />
+  <Card
+    title="Run a background job"
+    href="/docs/generate"
+    description="Turn a saved conversation into a summary or a typed result from server code."
+  />
+</Cards>
 
 ## Two ways to run a turn
 
-A [turn](/docs/turn) starts with one user message or job and includes every
-model and tool step needed to answer it. The AI SDK runs those steps.
+A [turn](/docs/turn) is one request to an agent, including any tool calls
+it takes to answer. In chat, the agent name goes in the URL.
 
-| Entry point                             | Input                          | Result                 |
-| --------------------------------------- | ------------------------------ | ---------------------- |
-| [`agents.handler`](/docs/handler)       | A request from `useChat`       | A streaming `Response` |
-| [`agents.api.generate`](/docs/generate) | A subject, prompt, and job key | Text and token usage   |
+```ts
+import { DefaultChatTransport } from "ai";
+
+const transport = new DefaultChatTransport({ api: "/api/agent/support" });
+```
+
+On the server, pass the same name to `agents.api.generate`. Your job
+supplies the conversation and the user it belongs to.
+
+```ts
+import { agents } from "@/lib/agents";
+
+const { text } = await agents.api.generate({
+  agent: "support",
+  subject: { id: ticket.userId },
+  prompt: "Summarize this ticket for the support team.\n" + ticket.transcript,
+  idempotencyKey: job.id,
+});
+```
+
+Both calls use the model and permissions in your [agent definition](/docs/agents).
+The Vercel AI SDK runs the model and tools. It streams the chat reply to
+`useChat` and returns the summary to your job. Your app decides where to
+save [the conversation](/docs/chat-history).
 
 ## Why I built dimah-agent
 
@@ -51,27 +69,36 @@ what it can do on their behalf.
 
 </AuthorQuote>
 
-On the `support` agent, [`authorize`](/docs/agents#agent-access) can let
-both customers and staff start a chat. [`policy`](/docs/tools) can then
-make the refund tool available only to staff.
+For example, you can let customers and staff talk to `support` with
+[`authorize`](/docs/agents#agent-access). Give only staff the refund tool
+in [`policy`](/docs/tools). Even if the model asks to use that tool on a
+later step, it stays unavailable to customers.
 
 ## If you know Better Auth
 
-[Better Auth](https://www.better-auth.com/docs/concepts/api) inspired the
-server API. Create one `dimahAgent()` instance, mount `agents.handler` for HTTP,
-call `agents.api` directly from server code and add [plugins](/docs/plugins)
-to that instance.
+The server API follows the [Better Auth](https://www.better-auth.com/docs/concepts/api)
+pattern. Create one `dimahAgent()` instance, mount its [`handler`](/docs/handler)
+for HTTP, and call its [`api`](/docs/generate) directly from server code.
+[Plugins](/docs/plugins) extend that same instance.
 
-Your app still handles sign-in. The [Next.js quickstart](/docs/quickstart)
-uses `auth.api.getSession` in `resolveSubject`. Any session lookup that
-returns a caller with an `id` or `null` works.
+Keep your existing sign-in flow. The [quickstart](/docs/quickstart) reads a
+Better Auth session, but any session lookup that returns a user with an `id`
+or `null` works.
 
 ## Packages
 
-Start with [`@dimah-agent/server`](/docs/quickstart) to define agents,
-check access and connect [MCP tools](/docs/mcp).
+Start with [`@dimah-agent/server`](/docs/quickstart). It works without a
+database and keeps provider keys, model selection, and tool permissions on
+the server.
 
-Add [`@dimah-agent/usage`](/docs/usage) to reserve credits in your database
-before the model runs. If two calls each need 80 credits and the user has
-100 left, [only one can start](/docs/usage/holds) while the first hold is open.
-Your app sets the limits and converts reported token usage to credits.
+Add [`@dimah-agent/usage`](/docs/usage) when chat and jobs need a shared
+credit limit. If a user has 100 credits left and each request needs 80,
+only one can start while those credits are reserved. You set the prices.
+The plugin records the charge in your PostgreSQL or SQLite database.
+
+## For coding agents
+
+[llms.txt](/llms.txt) lists the guides and API references. Append `.md` to
+a page URL to read just that page, for example
+[the quickstart in Markdown](/docs/quickstart.md). [llms-full.txt](/llms-full.txt)
+includes the full documentation and blog posts.

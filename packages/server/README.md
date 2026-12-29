@@ -10,6 +10,10 @@ npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai
 
 ## Define a support agent
 
+Use Node.js 24+ and set `OPENAI_API_KEY` on the server. Create
+`lib/agents.ts` with your existing [Better Auth session](https://agent.dimah.dev/docs/quickstart)
+or another session lookup that returns a user with an `id` or `null`.
+
 ```ts
 import { openai } from "@ai-sdk/openai";
 import { dimahAgent } from "@dimah-agent/server";
@@ -30,20 +34,9 @@ export const agents = dimahAgent({
 });
 ```
 
-Use Node.js 24+ and set `OPENAI_API_KEY` on the server. This example reads a
-[Better Auth session](https://agent.dimah.dev/docs/quickstart). You can use
-any session lookup that returns a caller with an `id` or `null`.
-To enable [tools](https://agent.dimah.dev/docs/tools), provide both
-`connect` and `policy`.
-
-Use [`authorize`](https://agent.dimah.dev/docs/agents) on an agent to
-check access before history preparation, plugin admission and tool setup.
-For example, `authorize: ({ trigger }) => trigger === "generate"` allows
-only jobs. A denial returns `403 AGENT_FORBIDDEN`.
-The agent's `maxOutputTokens` caps each step, even when `prepareStep`
-changes the model or requests a larger output. Use AI SDK `stopWhen`
-conditions to stop early, `toolCallConcurrency` to bound parallel tool
-execution and `maxRetries` to control provider retries.
+Signed-in users can now run `support`. The agent has no tools yet.
+Add [`connect` and `policy`](https://agent.dimah.dev/docs/tools) to
+let it perform actions on the user's behalf.
 
 ## Stream a reply
 
@@ -56,14 +49,22 @@ export const POST = agents.handler;
 
 Point `DefaultChatTransport` at `/api/agent/support`. The
 [quickstart](https://agent.dimah.dev/docs/quickstart) includes a complete
-`useChat` page. Pass the target assistant ID to `regenerate({ messageId })`
-or supply a stable `body.operationId` for a regeneration. Tool continuations
-require [verified history](https://agent.dimah.dev/docs/handler) and an
-operation ID from the app. Set `chat.onEnd` to save the assistant message
-and its server-generated ID. `chat.sendSources` and `chat.sendReasoning`
-control the parts sent to the browser.
+`useChat` page.
+
+To [regenerate a reply](https://agent.dimah.dev/docs/handler#regenerate-an-answer),
+pass its assistant ID to `regenerate({ messageId })` or supply a stable
+`body.operationId`. Use [`chat.onEnd`](https://agent.dimah.dev/docs/chat-history)
+to save the reply and its server-generated ID. Control which parts reach
+the browser with `chat.sendSources` and `chat.sendReasoning`.
+
+The server rejects browser system messages. Load trusted history in
+`prepareMessages`. To [continue a tool call](https://agent.dimah.dev/docs/chat-history#continue-a-tool-call),
+verify the pending action and supply a stable operation ID.
 
 ## Run a job
+
+When a ticket closes, pass its owner and saved conversation to the same
+`support` agent. Keep `jobId` stable across retries.
 
 ```ts
 const { attemptId, text, usage } = await agents.api.generate({
@@ -86,8 +87,20 @@ also infers the subject for inline usage callbacks. Configure `resolveContext`
 to load trusted app data once per chat attempt. Jobs then supply a `context`
 value of the same type.
 
-The server rejects browser system messages. Use
-[`prepareMessages`](https://agent.dimah.dev/docs/handler) for trusted chat history.
+## Access and limits
+
+Use [`authorize`](https://agent.dimah.dev/docs/agents#agent-access) to
+check access before loading history, reserving credits, or opening tools.
+For example, `authorize: ({ trigger }) => trigger === "generate"` allows
+only jobs. A denial returns `403 AGENT_FORBIDDEN`.
+
+The agent's `maxOutputTokens` caps each step, even when `prepareStep`
+changes the model. Use `stopWhen` to end the loop early,
+`toolCallConcurrency` to limit parallel calls, and `maxRetries` to control
+provider retries.
+
+## Troubleshooting
+
 Set [`onError`](https://agent.dimah.dev/docs/errors) on the instance to observe
 failures after a stream starts. The `x-dimah-attempt-id` header and job
 `attemptId` identify individual attempts.

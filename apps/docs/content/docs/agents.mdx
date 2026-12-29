@@ -1,138 +1,161 @@
 ---
 title: Named agents
-metaTitle: Named agents and access control
-description: Choose the model, instructions and access rules for each named agent in your server configuration.
-keywords: [dimahAgent, authorize, resolveSubject]
+metaTitle: Configure named agents and control access
+description: A named agent groups a model, instructions, and access rules under one key in your server configuration.
+keywords: [dimahAgent, authorize, resolveSubject, resolveContext]
 icon: Box
 ---
 
-```ts
+Use `support` for chat and for a job that summarizes the conversation.
+For a task only a worker should run, such as assigning tickets to a team,
+define a second agent and restrict it to jobs.
+
+```ts title="lib/agents.ts"
 import { dimahAgent } from "@dimah-agent/server";
+import { openai } from "@ai-sdk/openai";
+import { auth } from "@/lib/auth";
+
+const model = openai("gpt-4.1-mini");
 
 export const agents = dimahAgent({
-  resolveSubject,
+  async resolveSubject({ request }) {
+    const session = await auth.api.getSession({ headers: request.headers });
+    return session ? { id: session.user.id } : null;
+  },
   agents: {
     support: {
       model,
-      instructions: "Use the repository to answer support questions.",
+      instructions: "Help customers with their orders.",
       maxOutputTokens: 1024,
       timeoutMs: 30000,
-      connect,
-      policy: () => ({ tools: ["search_code"] }),
     },
-    summary: {
+    triage: {
       model,
       authorize: ({ trigger }) => trigger === "generate",
-      instructions: "Summarize the conversation in three sentences.",
+      instructions: "Classify the ticket for the support team.",
     },
   },
 });
 ```
 
-The same model serves both agents. A browser can chat at `/api/agent/support`.
-Only [background jobs](/docs/generate) can call `summary`.
+Signed-in users can chat with `support`. A request to
+`POST /api/agent/triage` from the same user returns `403 AGENT_FORBIDDEN`.
+Only [server jobs](/docs/generate) can run `triage`.
+
+## Subject
+
+The **subject** is the person or account the agent acts for. On HTTP
+requests, `resolveSubject({ request })` reads your session. Return a
+stable `id` and any fields your access rules need, such as `orgId`.
+Returning `null` stops the request with `401 SUBJECT_REQUIRED`.
+
+The [quickstart](/docs/quickstart) uses Better Auth. Any synchronous or
+async session lookup works. Jobs pass a trusted subject of the same
+shape directly.
 
 ## Agent access
 
+Use `authorize` when a user needs more than a session to run a particular
+agent. For example, an analyst agent might require a paid plan.
+
 ```ts
-const agents = dimahAgent({
-  resolveSubject,
-  agents: {
-    analyst: {
-      model,
-      authorize: async ({ subject }) => (await planFor(subject.id)) === "pro",
-    },
-  },
-});
+import type { AgentDefinition } from "@dimah-agent/server";
+
+const analyst = {
+  model,
+  authorize: async ({ subject }) => (await planFor(subject.id)) === "pro",
+} satisfies AgentDefinition;
 ```
 
-Supply your app's `planFor` lookup. The server calls `authorize` once per
-attempt after validating the caller and input, before `prepareMessages`,
-plugin admission, credit reservation, or tool setup. Return `true` to proceed.
-A denial returns `403 AGENT_FORBIDDEN` in chat and throws the same code in
-`api.generate`. A failed lookup stops the turn and reports the `authorize`
-phase to [onError](/docs/errors).
+Here `planFor` reads your app's plan records. The server calls `authorize`
+once per attempt after validating the input. Only `true` allows the turn.
+A denial stops before chat history loads, credits are reserved, or tools
+connect. If the lookup throws, [`onError`](/docs/errors#server-reporting)
+receives the `authorize` phase.
 
 The callback receives `subject`, `context`, `agent`, `trigger`, and the HTTP
-`request` when present. Chat triggers are `submit-message`, `regenerate-message`
-and [verified tool continuations](/docs/handler) (`continue`).
-Only a server job has the `generate` trigger.
+`request` when present. Chat triggers are `submit-message`,
+`regenerate-message`, and [`continue`](/docs/chat-history#continue-a-tool-call).
+Jobs use `generate`.
+
+To let a user chat while restricting specific actions, use
+[`policy`](/docs/tools). An empty tool list still allows a text reply.
 
 ## Trusted turn context
+
+If the user belongs to several stores, you need to know which store they're
+asking about. Verify membership once in `resolveContext` and share the
+result with the other callbacks.
 
 ```ts
 const agents = dimahAgent({
   resolveSubject,
   resolveContext: async ({ request, subject }) => {
-    const project = await loadProjectForMember(request, subject.id);
-    return { projectId: project.id, canChat: project.canChat };
+    const store = await loadStoreForMember(request, subject.id);
+    return { storeId: store.id, canChat: store.canChat };
   },
   agents: {
     support: {
       model,
       authorize: ({ context }) => context.canChat,
-      connect: ({ context }) => connectProjectTools(context.projectId),
-      policy: () => ({ tools: ["search_code"] }),
+      connect: ({ context, subject }) =>
+        connectOrderTools(context.storeId, subject.id),
+      policy: () => ({ tools: ["lookupOrder"] }),
     },
   },
 });
 ```
 
-Your app verifies membership in `loadProjectForMember` and supplies
-`connectProjectTools`. The server calls `resolveContext` once per chat attempt
-after validating the request and before `authorize`. A failed lookup stops the
-turn. The server ignores a `context` field in the JSON body.
+Your app implements `loadStoreForMember` and `connectOrderTools`.
+The server resolves context once per chat attempt before `authorize`.
+A failed lookup stops the turn. A `context` field in the JSON body has no
+effect.
 
-TypeScript infers the result for `authorize`, `prepareMessages`, `connect`,
-`policy` and [plugin hooks](/docs/plugins). Jobs supply that same type as
-`context` to [api.generate](/docs/generate). Keep the value local to the
-turn. The usage plugin stores only the metadata you explicitly quote.
+TypeScript infers this value in `authorize`, `prepareMessages`, `connect`,
+`policy`, `chat.onEnd`, and [plugin hooks](/docs/plugins). Jobs must supply
+the same type as `context`. The usage plugin only stores context fields you
+explicitly include in [quote metadata](/docs/usage/quote#reserve-credits).
 
 ## Instance options
 
-Create one `dimahAgent(options)` instance on the server.
+Pass these to `dimahAgent(options)` once in a server module.
+Only `agents` and `resolveSubject` are required.
 
-| Option               | Default        | Purpose                                                                |
-| -------------------- | -------------- | ---------------------------------------------------------------------- |
-| `resolveSubject`     | Required       | Read the HTTP request and return the caller or `null`.                 |
-| `resolveContext`     | Unset          | Load trusted app data for one chat attempt.                            |
-| `agents`             | Required       | Map names to agent definitions.                                        |
-| `onError`            | Unset          | Report [turn failures](/docs/errors), including background settlement. |
-| `plugins`            | `[]`           | An ordered [plugin list or factory](/docs/plugins).                    |
-| `basePath`           | `"/api/agent"` | Mount all HTTP routes under this path.                                 |
-| `maxRequestBodySize` | `1048576`      | Limit the body size in bytes.                                          |
+| Option               | What it does                                                                    |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `agents`             | Maps names to the definitions below.                                            |
+| `resolveSubject`     | Identifies the caller on HTTP requests.                                         |
+| `resolveContext`     | Loads app data for one chat attempt.                                            |
+| `plugins`            | Installs an ordered [list or factory](/docs/plugins). Defaults to `[]`.         |
+| `onError`            | Reports [failures](/docs/errors), including after streaming starts.             |
+| `basePath`           | Sets the [route prefix](/docs/handler#custom-path). Defaults to `"/api/agent"`. |
+| `maxRequestBodySize` | Limits POST bodies to `1048576` bytes (1 MiB) by default.                       |
 
 ## Agent options
 
-| Option                | Default      | Purpose                                                                  |
-| --------------------- | ------------ | ------------------------------------------------------------------------ |
-| `model`               | Required     | An AI SDK `LanguageModel`.                                               |
-| `authorize`           | Allow        | Decide whether this caller may start this agent.                         |
-| `instructions`        | Unset        | System instructions for the model.                                       |
-| `maxSteps`            | `8`          | Maximum number of model steps in a turn.                                 |
-| `stopWhen`            | Unset        | [SDK conditions](/docs/tools) that can end the loop early.               |
-| `toolCallConcurrency` | SDK default  | Limit simultaneous tool executions within a step.                        |
-| `maxRetries`          | `2`          | SDK retries for a failed provider call. Use `0` to disable.              |
-| `chat`                | SDK defaults | [Save the assistant response and control streamed parts](/docs/handler). |
-| `maxOutputTokens`     | Unset        | Ceiling per step. `prepareStep` can lower it.                            |
-| `timeoutMs`           | Unset        | Deadline in milliseconds for the whole model and tool loop.              |
-| `prepareMessages`     | Unset        | Replace validated [chat history](/docs/handler) before admission.        |
-| `connect`             | Unset        | Load [tools](/docs/tools) and an optional cleanup function.              |
-| `policy`              | No tools     | Return the names the caller may use.                                     |
-| `prepareStep`         | Unset        | Adjust an AI SDK step within the allowed tools.                          |
+Set these under each key in `agents`. Only `model` is required.
 
-Use positive integers for step, output, concurrency and timeout limits.
-`maxRetries` accepts nonnegative integers. The largest timeout is 2,147,483,647 ms.
-The deadline starts immediately before the AI SDK call. It combines with the
-request or job signal. Providers and tools must honor cancellation. Tool
-connection setup and settlement run outside this deadline.
+| Option                | What it does                                                                     |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `model`               | Selects an AI SDK `LanguageModel`.                                               |
+| `instructions`        | Sets system instructions on the server.                                          |
+| `authorize`           | Checks agent access. By default any valid subject can start a turn.              |
+| `prepareMessages`     | Rebuilds [chat history](/docs/chat-history#trusted-history).                     |
+| `chat`                | Selects stream parts and [saves replies](/docs/chat-history). Uses SDK defaults. |
+| `connect`             | Loads [tools](/docs/tools) and optional cleanup.                                 |
+| `policy`              | Allows specific tool names. Defaults to no tools.                                |
+| `prepareStep`         | Adjusts a step within the tool and output limits.                                |
+| `maxSteps`            | Limits model steps per turn. Defaults to `8`.                                    |
+| `stopWhen`            | Adds [stop conditions](/docs/tools#stop-after-a-tool-call).                      |
+| `toolCallConcurrency` | Limits parallel tool calls in a step. Uses the SDK default.                      |
+| `maxRetries`          | Allows `2` retries per provider call by default. Set `0` to disable retries.     |
+| `maxOutputTokens`     | Caps output tokens per model step.                                               |
+| `timeoutMs`           | Sets a deadline for the whole model and tool loop.                               |
 
-## Subject
+Use positive safe integers for step, output, concurrency, and timeout
+limits. `maxRetries` also accepts zero. The maximum timeout is
+2,147,483,647 ms.
 
-`resolveSubject({ request })` can return a value or a promise. Give each
-caller a stable `id`. Include fields such as `orgId` when a policy needs
-them. A [background job](/docs/generate) supplies the same shape directly.
-
-Returning `{ tools: [] }` from `policy` still allows a text response.
-Use `authorize` for agent access and [admission hooks](/docs/plugins) for
-checks shared across agents.
+The timeout starts just before the AI SDK call, after tool setup. It
+combines with the request or job signal. Providers and tools must honor
+cancellation. Settlement runs outside this deadline.

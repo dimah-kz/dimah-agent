@@ -360,6 +360,9 @@ html:not(.dark) [data-theme-toggle] svg:last-child {
   #nd-page .prose table:not(.error-list) td {
     min-width: 5rem;
   }
+  #nd-page .prose table:not(.error-list) td:not(:first-child) code {
+    overflow-wrap: anywhere;
+  }
   .prose .shiki pre {
     min-width: 0;
     width: auto;

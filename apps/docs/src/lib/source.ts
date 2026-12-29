@@ -1,4 +1,4 @@
-import { findPath } from "fumadocs-core/page-tree";
+import { findPath, flattenTree } from "fumadocs-core/page-tree";
 import type * as PageTree from "fumadocs-core/page-tree";
 import { type InferPageType, loader } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/lucide-icons";
@@ -6,7 +6,7 @@ import { blogPosts, docs } from "./collections";
 import { blogRoute, docsImageRoute, docsRoute } from "./shared";
 import type { Crumb } from "./structured-data";
 import { getSiteUrl } from "./site-url";
-import { absolutizeMarkdownUrls, LLM_PAGE_PRIORITY } from "./llm-intro";
+import { absolutizeMarkdownUrls, toMarkdownTwinUrls } from "./llm-intro";
 import { inlineMdxComponents } from "./llm-markdown";
 
 // See https://fumadocs.dev/docs/headless/source-api for more info
@@ -79,26 +79,30 @@ export function getPageMarkdownUrl(page: InferPageType<typeof source>) {
   return { url: `${page.url}.md` };
 }
 
-export async function getLLMText(page: InferPageType<typeof source>) {
+export async function getLLMText(
+  page: InferPageType<typeof source> | InferPageType<typeof blogSource>,
+) {
   const processed = await page.data.getText("processed");
   const origin = getSiteUrl().origin;
   const absolute = absolutizeMarkdownUrls(
-    inlineMdxComponents(processed),
+    inlineMdxComponents(processed).replaceAll("](#", `](${page.url}#`),
     origin,
   );
 
   return [
     `# ${page.data.title} (${origin}${page.url})`,
     page.data.description,
-    absolute,
+    toMarkdownTwinUrls(absolute, origin),
   ]
     .filter(Boolean)
     .join("\n\n");
 }
 
 export function orderPagesForLlms<T extends { url: string }>(pages: T[]): T[] {
+  // Keep the full Markdown corpus in the same order as the sidebar and llms.txt.
+  const navigation = flattenTree(source.getPageTree().children);
   const rank = new Map<string, number>(
-    LLM_PAGE_PRIORITY.map((url, index) => [url, index]),
+    navigation.map(({ url }, index) => [url, index]),
   );
 
   return [...pages].sort((a, b) => {

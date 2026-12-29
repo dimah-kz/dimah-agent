@@ -1,13 +1,56 @@
 ---
 title: Usage history
-metaTitle: Usage history and retention
-description: Inspect individual attempts, summarize usage by budget and prune old records while preserving replay protection.
-keywords: [listHolds, usage summary, pruneHistory]
+metaTitle: Inspect charges, summarize usage, and prune history
+description: Look up a single charge, review a budget’s activity, or remove old attempt details while keeping retry protection.
+keywords: [getHold, listHolds, usage summary, pruneHistory]
 icon: ListClock
 ---
 
+If a customer asks why their balance dropped, start with the attempt
+ID from their request. If you only know their budget, [list recent
+attempts](#list-recent-attempts) instead.
+
+These methods run on the server and skip `canReadBudget`. A single
+record can reveal other budgets and their limits. Check access before
+sharing any part of it.
+
+## Find an attempt
+
+Use the `x-dimah-attempt-id` header from chat, `attemptId` from a
+job result, or the ID in [`onError`](/docs/errors#server-reporting).
+
 ```ts
+import { agents } from "@/lib/agents";
+
 const hold = await agents.usage.getHold({ id: attemptId });
+```
+
+`getHold` returns `null` if the ledger has no matching record. This
+can happen when the server denies a turn before reserving credits or
+when your app has already pruned the details.
+
+For a matching hold, compare `reservedCredits` with `settledCredits`.
+For example, `reservedCredits: 200` and `settledCredits: 140` mean the
+final charge was 140. The reservation has already been replaced.
+
+| Fields                                              | What to check                                                                                      |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `status`, `closeReason`                             | Is the [hold](/docs/usage/holds#hold-states) still open? Did usage, a release, or expiry close it? |
+| `createdAt`, `liableAt`, `expiresAt`, `closedAt`    | When did the attempt change state?                                                                 |
+| `subjectId`, `agent`, `budgets`                     | Who ran the agent, and which budgets and limits applied?                                           |
+| `source`, `trigger`, `operationId`, `userMessageId` | Was this a chat, a regeneration, a continuation, or a job?                                         |
+| `modelId`, `provider`, `pricingVersion`, `metadata` | Which [pricing rules](/docs/usage/quote) applied at the start?                                     |
+
+The ledger also stores reported input, output, cache, and reasoning token
+counts. A missing count stays `null`. A reported zero stays zero. Your app
+stores [messages and replies](/docs/chat-history) separately.
+
+## List recent attempts
+
+To investigate credits still tied up in generation, filter for `liable`
+holds. Omit `status` to see closed attempts too.
+
+```ts
 const page = await agents.usage.listHolds({
   budgetId,
   status: "liable",
@@ -15,34 +58,23 @@ const page = await agents.usage.listHolds({
 });
 ```
 
-These methods run only on the server. They bypass `canReadBudget` and have
-no HTTP routes. Authorize the caller in your app before sharing any fields.
-A hold can include other budgets and their limits.
+`page.holds` lists the newest attempts first. When creation times match,
+the higher attempt ID comes first. To fetch the next page, send
+`page.nextCursor` as `cursor` with the same filters. Stop when it's `null`.
 
-## Find an attempt
-
-Use the `x-dimah-attempt-id` chat response header, the `attemptId` on a
-job result, or the ID reported by [onError](/docs/errors). `getHold`
-returns `null` if no retained hold matches. A failure before admission can
-have an attempt ID without a reservation.
-
-Each hold includes `source`, `trigger`, `operationId`, `userMessageId`,
-state, deadlines, budget limits, reserved and
-settled credits, and [pricing details](/docs/usage/quote). The ledger keeps
-token counts for input, output, cache reads, cache writes and reasoning when
-reported. The ledger does not capture prompts or model responses.
-
-| `listHolds` option | Meaning                                                                                  |
-| ------------------ | ---------------------------------------------------------------------------------------- |
-| `budgetId`         | Include attempts charged to this budget. Omit for all budgets.                           |
-| `status`           | Filter by a [hold state](/docs/usage/holds).                                             |
-| `from`, `to`       | Filter by creation time using an inclusive start and exclusive end. Pass `Date` objects. |
-| `limit`            | Page size from 1 to 100. Defaults to 50.                                                 |
-| `cursor`           | Pass the previous page's `nextCursor` with the same filters. Stop when it is `null`.     |
-
-Pages return `holds` newest first, breaking time ties by descending attempt ID.
+| Option       | Meaning                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `budgetId`   | Include holds linked to this budget. Omit for all budgets.                                 |
+| `status`     | Filter by `pending`, `liable`, `settled`, or `released`.                                   |
+| `from`, `to` | Filter by creation time. Pass `Date` values. The start is inclusive and the end exclusive. |
+| `limit`      | Page size from 1 to 100. Defaults to 50.                                                   |
+| `cursor`     | Continue from the previous page.                                                           |
 
 ## Summarize a budget
+
+For a monthly report, pass the start of the month and the start of the
+following month. This includes attempts created during December, even
+if they closed in January.
 
 ```ts
 const report = await agents.usage.summary({
@@ -52,23 +84,27 @@ const report = await agents.usage.summary({
 });
 ```
 
-The budget ID is required. The optional time window uses the same creation
-times as `listHolds`. Each hold counts once in each linked budget.
+Only `budgetId` is required. Each hold counts once in each linked budget.
 
 | Result                                                   | Meaning                                                     |
 | -------------------------------------------------------- | ----------------------------------------------------------- |
 | `counts`                                                 | Number of retained attempts in each state.                  |
-| `reservedCredits`                                        | Total held by pending and liable attempts.                  |
-| `settledCredits`                                         | Total final charges, including expired liable holds.        |
+| `reservedCredits`                                        | Amount currently held by pending and liable attempts.       |
+| `settledCredits`                                         | Final charges, including expired liable holds.              |
 | `inputTokens`, `outputTokens`                            | Sums of reported counts across settlements.                 |
 | `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens` | Details already included in the corresponding token totals. |
 | `unreported`                                             | Settlements with neither an input nor an output count.      |
 
-A token sum is `null` if no settlement supplied that field. Reports read
-retained history in batches and can reflect changes during the scan. Use
-[budget](/docs/usage/budgets) for the current balance.
+A token sum is `null` if no settlement supplied that field. Reports scan
+retained history in batches, so they can reflect changes during the scan.
+For the current balance, use [`budget`](/docs/usage/budgets). It includes
+charges whose details you've pruned.
 
 ## Prune closed attempts
+
+History stays in the database until your app removes it. Export any
+reports you need first. Pruning permanently deletes attempt details and
+budget links **across all budgets**.
 
 ```ts
 const { pruned } = await agents.usage.pruneHistory({
@@ -77,13 +113,12 @@ const { pruned } = await agents.usage.pruneHistory({
 });
 ```
 
-History stays in the database until your app explicitly prunes it. Choose a
-`Date` cutoff and export any reports you need first. Each call permanently
-deletes details and links for up to 100 holds closed strictly before that
-date, across all budgets. The optional limit is 1 to 100 and defaults to 100.
-Repeat until `pruned` is zero.
+Pass a `Date` as `cutoff`. Pruning uses **close time**, while reports use
+creation time. Each call removes up to `limit` holds that closed strictly
+before the cutoff. The limit accepts 1–100 and defaults to 100. Repeat
+until `pruned` is zero.
 
-Open holds and budget balances stay intact. The ledger retains one compact
-record per settled operation with the subject ID, agent, trigger, operation ID,
-message ID and an attempt ID. Replays still return `TURN_SETTLED`. Regeneration and retries
-of released attempts follow the usual [retry rules](/docs/usage/holds).
+Open holds and balances stay intact. The ledger keeps one compact record
+per settled operation with the subject ID, agent, trigger, operation ID,
+message ID, and an attempt ID. Replays still return `TURN_SETTLED`.
+Regenerations and released attempts follow the usual [retry rules](/docs/usage/holds).

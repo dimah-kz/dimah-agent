@@ -4,6 +4,12 @@ import { errorCodeTableMarkdown } from "./error-code-catalog";
 /** Turns MDX that only renders in the browser into Markdown. */
 export function inlineMdxComponents(markdown: string): string {
   return markdown
+    .replaceAll(/^(#{2,6} .+?)(?: \[step\])? \[#[^\]]+\]$/gm, "$1")
+    .replaceAll(/^<\/?Cards>\n?/gm, "")
+    .replaceAll(
+      /<Card\s+title="([^"]+)"\s+href="([^"]+)"\s+description="([^"]+)"\s*\/>/g,
+      "- [$1]($2) — $3",
+    )
     .replaceAll(
       /<AuthorQuote>([\s\S]*?)<\/AuthorQuote>/g,
       (_, body: string) => {

@@ -58,6 +58,13 @@ Pass your Drizzle instance, session lookup, and model. This example starts a
 new budget each UTC month. If any budget cannot cover the full hold, the
 server rejects the turn before calling the provider.
 
+## Calculate the final charge
+
+A turn with 60 input tokens and 20 output tokens costs 140 credits at the
+example rates. The plugin replaces the 200-credit hold with 140 and returns
+60 to the available balance. If the turn costs more than the hold, it records
+the full charge even when that takes the budget past its limit.
+
 For [multi-model pricing](https://agent.dimah.dev/docs/usage/quote),
 `toCredits` receives ordered `steps` with the provider, model ID and usage
 of each completed step. The top-level `usage` remains the turn total.
@@ -67,6 +74,8 @@ plugin settles at the quoted hold by default. Set
 `unreportedUsage: "toCredits"` to price that case yourself. An explicit
 zero counts as a report. An interrupted turn with no counts stays liable
 until cleanup.
+
+## Storage and IDs
 
 Use stable, nonblank IDs of at most 255 UTF-16 code units, including any
 tenant and period prefixes. Pass exactly one store to `usage()`. Use
@@ -81,7 +90,9 @@ Import `createMemoryLedger` from `@dimah-agent/usage/testing`.
 Schedule `agents.usage.releaseExpired()` to refund expired pending holds and
 keep the full amount for expired liable holds. See [holds and retries](https://agent.dimah.dev/docs/usage/holds).
 
-Use `onSettlementFailure` to persist a failed charge in your app. A trusted
+## Recover a failed charge
+
+Use [`onSettlementFailure`](https://agent.dimah.dev/docs/usage/holds#recover-a-failed-settlement) to persist a failed charge in your app. A trusted
 worker can call `agents.usage.recoverSettlement` with that attempt's ID,
 credits and token counts. A second recovery leaves the charge unchanged.
 Cleanup decisions are final.

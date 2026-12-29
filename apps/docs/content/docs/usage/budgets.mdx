@@ -1,10 +1,14 @@
 ---
 title: Budgets and cleanup
-metaTitle: Credit budgets and expired holds
-description: Read a credit balance from server code or over HTTP and schedule cleanup for expired reservations.
-keywords: [budget API, releaseExpired, credit balance]
+metaTitle: Read credit balances and clean up expired holds
+description: Read a user’s available credits and schedule cleanup for turns that never finished.
+keywords: [budget API, releaseExpired, credit balance, canReadBudget]
 icon: Gauge
 ---
+
+Use `agents.usage.budget` when you need the balance for a particular
+budget. For example, a dashboard can show how many credits are left this
+month, including any turns still in progress.
 
 ## Read on the server
 
@@ -15,50 +19,66 @@ import { monthBudget } from "@/lib/credits";
 const balance = await agents.usage.budget({ id: monthBudget(userId) });
 ```
 
-Use the same [budget ID](/docs/usage) as `quote`. This in-process call skips
-`canReadBudget`. Check access in your app if you expose its result.
+Use the [same ID function](/docs/usage#configure-a-monthly-budget) as
+`quote`. This server method skips `canReadBudget`. Check access in your
+app before sharing its result.
 
-| Field       | Meaning                                     |
-| ----------- | ------------------------------------------- |
-| `id`        | Budget ID used in the quote.                |
-| `used`      | Settled charges plus open holds.            |
-| `limit`     | Limit from the last successful reservation. |
-| `remaining` | `limit - used`, with a minimum of zero.     |
+| Field       | Meaning                                         |
+| ----------- | ----------------------------------------------- |
+| `id`        | The budget ID you requested.                    |
+| `used`      | Settled charges plus all open holds.            |
+| `limit`     | The limit from the last successful reservation. |
+| `remaining` | `limit - used`, with a minimum of zero.         |
 
-Before the first reservation, the three numeric fields are zero.
+Before the first reservation, the ledger returns zero for all three
+numbers. If you want to show a new user's plan allowance before they
+start a turn, read the plan from your app.
 
 ## Read over HTTP
 
+Export `GET = agents.handler` from your [route](/docs/handler).
+Pass the budget ID to the page from your app. Keep the module that
+creates the database client on the server.
+
 ```ts
-const query = new URLSearchParams({ id });
-const response = await fetch(`/api/agent/usage/budget?${query}`);
-if (!response.ok) throw new Error(`Budget read failed (${response.status})`);
-const balance = await response.json();
+export async function readBudget(id: string) {
+  const query = new URLSearchParams({ id });
+  const response = await fetch(`/api/agent/usage/budget?${query}`);
+  if (!response.ok) throw new Error(`Budget read failed (${response.status})`);
+  return response.json();
+}
 ```
 
-Export `GET = agents.handler` from the [route](/docs/handler).
-The server resolves the caller and checks `canReadBudget({ subject, id })`.
-A denied read returns `403 FORBIDDEN`. Set `canReadBudget: () => false`
-to deny all HTTP reads.
+The handler identifies the caller and checks `canReadBudget({ subject, id })`.
+Only `true` grants access. A denial returns `403 FORBIDDEN`. Set
+`canReadBudget: () => false` to disable HTTP reads for everyone.
+
+A balance can change between reading it and sending a message. Show it
+in the UI and let the plugin [reserve credits](/docs/usage/holds) when
+the user sends.
 
 ## Clean up expired holds
+
+If a worker shuts down before it records the final charge, the reservation
+remains in `used`. Run this call from a recurring server job.
 
 ```ts
 const { released, kept } = await agents.usage.releaseExpired();
 ```
 
-Run this from a recurring server job. Each call processes expired holds in
-batches and counts only the holds it closed. Set both timeouts in
-[`usage()`](/docs/usage). The pending deadline starts at reservation. The
-liable deadline replaces it just before the provider call. Changing the
-configuration leaves existing deadlines in place.
+The job processes expired holds in batches. The two counts include only
+holds this call closed. Set the timeouts on [`usage()`](/docs/usage).
 
-| Option         | Default    | Result at cleanup                             |
-| -------------- | ---------- | --------------------------------------------- |
-| `pendingTtlMs` | 15 minutes | Refund the hold and increment `released`.     |
-| `liableTtlMs`  | 1 hour     | Settle at the full hold and increment `kept`. |
+| Option         | Default    | What happens at cleanup                           |
+| -------------- | ---------- | ------------------------------------------------- |
+| `pendingTtlMs` | 15 minutes | Refund the reservation and increment `released`.  |
+| `liableTtlMs`  | 1 hour     | Charge the full reservation and increment `kept`. |
 
-Choose timeouts longer than your expected tool setup and generation times.
+The pending deadline starts at reservation. Just before the AI SDK runs,
+the liable deadline replaces it. Choose a pending timeout that covers
+tool setup, and a liable timeout that covers generation, pricing, and
+[settlement recovery](/docs/usage/holds#recover-a-failed-settlement).
+Changes to these settings leave existing deadlines in place.
 
-To remove closed attempts, choose a [history retention policy](/docs/usage/history).
-Expiry cleanup preserves their details.
+Cleanup keeps the details of closed attempts. To remove them, use
+[`pruneHistory`](/docs/usage/history#prune-closed-attempts).

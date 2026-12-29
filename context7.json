@@ -8,9 +8,11 @@
     "Keep @dimah-agent/server and @dimah-agent/usage on the same version.",
     "Never put provider keys in client code. The browser sends an agent name.",
     "For HTTP, resolveSubject reads the app's session. Better Auth is optional. For agents.api.generate, pass a trusted subject directly.",
-    "policy returns the tool allow-list. The server filters tools on every step.",
+    "Use authorize for agent access. Load tools in connect and allow names in policy. The default allows no tools. Check access to individual resources inside each tool.",
+    "Use prepareMessages to rebuild trusted history. Verify pending tool calls and approvals against server records before returning a TrustedContinuation.",
+    "Use the last user message ID for submit retries and a stable idempotencyKey for jobs. Only the usage plugin tracks duplicate operations. Save generated replies in the app.",
     "agents.handler and agents.api.generate share the same checks before the AI SDK runs the turn. Plugins must not start the model.",
     "With usage(), the app sets limits in quote and converts token usage in toCredits. The plugin reserves credits and settles the charge.",
-    "With usage(), a storage failure denies the turn. It never allows one."
+    "With usage(), a storage failure during reservation denies the turn. Schedule agents.usage.releaseExpired() to close expired holds."
   ]
 }

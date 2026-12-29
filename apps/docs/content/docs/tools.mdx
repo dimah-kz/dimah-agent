@@ -1,75 +1,121 @@
 ---
 title: Tool permissions
-metaTitle: Tool permissions for AI SDK agents
-description: Limit which tools each caller can use and keep that allow-list in effect when prepareStep changes the active tools.
-keywords: [tool calling, allow-list, prepareStep]
+metaTitle: Control which AI SDK tools an agent can use
+description: Give each caller access to specific tools and keep those permissions in effect on every model step.
+keywords: [tool calling, allow-list, prepareStep, toolCallConcurrency]
 icon: ShieldCheck
 ---
 
-```ts
-import type { AgentDefinition } from "@dimah-agent/server";
+A customer and a support rep can ask about the same order. Both need
+`lookupOrder`. Only the rep should be able to call `issueRefund`.
 
-export const support: AgentDefinition = {
-  model,
-  connect: () => ({ tools: { search_code, create_issue } }),
+`connect` loads the tools for this turn. `policy` returns the names this
+caller can use. The model only sees tools that appear in both.
+
+```ts title="lib/support.ts"
+import type { AgentDefinition } from "@dimah-agent/server";
+import { openai } from "@ai-sdk/openai";
+import { orderTools } from "./orders";
+import { canRefund } from "./store";
+
+export const support = {
+  model: openai("gpt-4.1-mini"),
+  connect: ({ subject }) => ({ tools: orderTools(subject.id) }),
   async policy({ subject }) {
-    const plan = await planFor(subject.id);
+    const allowed = await canRefund(subject.id);
     return {
-      tools: plan.canWrite ? ["search_code", "create_issue"] : ["search_code"],
+      tools: allowed ? ["lookupOrder", "issueRefund"] : ["lookupOrder"],
     };
   },
-};
+} satisfies AgentDefinition;
 ```
 
-Here `search_code` and `create_issue` are AI SDK tools defined by your app.
-For remote tools, return the same shape from an [MCP connection](/docs/mcp).
+Here `orderTools` and `canRefund` are functions you write. Register
+`support` under `agents: { support }` on your [server instance](/docs/agents).
+For remote tools, [open an MCP connection](/docs/mcp) in `connect`.
+
+## Check the order inside the tool
+
+A customer who can call `lookupOrder` still needs permission to see the
+specific order. Take the user ID from the trusted subject. Let the model
+supply only the order number.
+
+```ts title="lib/orders.ts"
+import { tool } from "ai";
+import { z } from "zod";
+import { findVisibleOrder, refundTool } from "./store";
+
+export function orderTools(userId: string) {
+  return {
+    lookupOrder: tool({
+      description: "Look up the delivery status of an order.",
+      inputSchema: z.object({ orderId: z.string() }),
+      async execute({ orderId }) {
+        const order = await findVisibleOrder(userId, orderId);
+        return order
+          ? { status: order.status }
+          : { error: "Order unavailable" };
+      },
+    }),
+    issueRefund: refundTool(userId),
+  };
+}
+```
+
+Implement `findVisibleOrder` to look up an order within the user's access.
+Apply the same check in `refundTool` before writing anything, and make
+repeated writes safe. If a refund also requires confirmation, use the
+[AI SDK approval flow](/docs/chat-history#continue-a-tool-call).
 
 ## Which tools reach the model?
 
-| Connected tools | Allowed by policy | Available to the model |
-| --------------- | ----------------- | ---------------------- |
-| Search, create  | Search            | Search                 |
-| Search          | Search, create    | Search                 |
-| Search, create  | No policy         | None                   |
-| No connection   | Search            | None                   |
+| Tools from `connect` | Names from `policy`        | Available |
+| -------------------- | -------------------------- | --------- |
+| Lookup and refund    | Lookup                     | Lookup    |
+| Lookup               | Lookup and refund          | Lookup    |
+| Lookup and refund    | No policy or an empty list | None      |
+| No connection        | Lookup                     | None      |
 
-The server uses the AI SDK's `filterActiveTools` to remove disallowed tools
-from the tool set. A turn with an empty list can still generate text. If
-a configured policy omits its list, the server stops the turn.
+The server uses the AI SDK's `filterActiveTools` to remove disallowed tools.
+Omitting `policy` leaves the agent free to reply with text. A configured
+policy that fails to return a list of strings stops the turn with
+`CONFIGURATION_ERROR`. To deny the entire turn, use [`authorize`](/docs/agents#agent-access).
 
 ## Narrow a step
 
+To give the agent a chance to look up the order first, add `prepareStep`
+to the agent and restrict the first model step to `lookupOrder`.
+
 ```ts
-const prepareStep = () => ({
-  activeTools: ["search_code", "create_issue"],
+const prepareStep: AgentDefinition["prepareStep"] = ({ stepNumber }) => ({
+  activeTools:
+    stepNumber === 0 ? ["lookupOrder"] : ["lookupOrder", "issueRefund"],
 });
 ```
 
-Pass `prepareStep` on the agent definition. For a read-only caller, the server
-removes `create_issue` from this result on every step. A tool name grants
-access to the function. Check access to individual resources inside that
-function using the caller's identity.
+A rep can use both tools from the second step onward. A customer can
+still only use `lookupOrder`. The server intersects `activeTools` with
+the original list on every step and clears a forced `toolChoice` for an
+unavailable tool. A step number alone doesn't prove a lookup succeeded.
+Check any required preconditions inside the refund tool.
 
 ## Stop after a tool call
 
 ```ts
 import { hasToolCall } from "ai";
 
-const support = {
-  model,
-  connect: () => ({ tools: { search_code, create_issue } }),
-  policy: () => ({ tools: ["search_code", "create_issue"] }),
+const limitedSupport = {
+  ...support,
   toolCallConcurrency: 1,
   maxSteps: 5,
-  stopWhen: hasToolCall("create_issue"),
-} satisfies AgentDefinition;
+  stopWhen: hasToolCall("issueRefund"),
+};
 ```
 
-With `toolCallConcurrency: 1`, the SDK executes calls in order within a
-step. The default allows parallel execution. Choose a limit for tools that
-modify shared state. Keep writes idempotent in the tool itself.
+Here the SDK runs tool calls one at a time within a step. It can still
+run other calls from the step that issued the refund. The loop ends after
+that step, so the model won't get another step to summarize the refund.
 
-`stopWhen` accepts one AI SDK stop condition or an array. The loop ends after
-the current step if any condition matches. Other calls from that same step
-can still run. The server always includes the `maxSteps` ceiling. Here the
-model gets no additional step to summarize a newly created issue.
+You can pass one `stopWhen` condition or an array. Any matching condition
+ends the loop. The [`maxSteps` ceiling](/docs/agents#agent-options) always
+applies.

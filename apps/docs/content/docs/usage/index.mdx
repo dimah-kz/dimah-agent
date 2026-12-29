@@ -1,28 +1,45 @@
 ---
 title: Usage plugin
-metaTitle: Usage plugin for AI credit limits
-description: Reserve credits in your database before a model call and settle the charge from reported token usage.
-keywords: [credit limits, token usage, usage-based billing]
+metaTitle: Shared credit limits for chat and background jobs
+description: The usage plugin lets chat and background jobs spend credits from the same budget in your database.
+keywords: [credit limits, token usage, usage-based billing, usage plugin]
 icon: Wallet
 ---
+
+A customer has 100 credits left. They send a message just as a job starts
+summarizing another ticket. Each request needs 80 credits to start. If both
+read the balance first, both see enough.
+
+`usage()` reserves credits in the database before the model runs. This
+reservation is a **hold**. The first request leaves 20 available, so the
+second gets `402 QUOTA_EXCEEDED`. When the first finishes, the plugin
+replaces its hold with the actual charge. If the reply costs 30 credits,
+the customer now has 70 left.
+
+You can [try these overlapping requests](/docs/quickstart#try-the-local-demo)
+with the local model.
+
+## Add credit limits
+
+Start with a [working agent](/docs/quickstart#add-chat-to-your-app). In this
+example, each user gets 10,000 credits per month and each turn reserves 200.
+The amounts and prices are examples you can change.
+
+### Install the plugin [step]
 
 ```bash
 npm i @dimah-agent/usage
 ```
 
-Use the same version as `@dimah-agent/server`. [Create the tables](/docs/usage/schema)
-in PostgreSQL or SQLite with Drizzle, Prisma, or Kysely.
+Keep `@dimah-agent/server` and `@dimah-agent/usage` on the same version.
+Follow [database setup](/docs/usage/schema) to create the tables in
+PostgreSQL or SQLite and export `client` from `lib/usage-client.ts`.
 
-## Configure a monthly budget
+### Configure a monthly budget [step]
 
 ```ts title="lib/credits.ts"
-import { AgentUsage, usage } from "@dimah-agent/usage";
-import { drizzleAdapter } from "@dimah-agent/usage/adapters/drizzle";
-import { db } from "./db";
-
-const client = AgentUsage.client(
-  drizzleAdapter({ db, provider: "postgresql" }),
-);
+import { usage } from "@dimah-agent/usage";
+import { client } from "./usage-client";
 
 export function monthBudget(userId: string) {
   const month = new Date().toISOString().slice(0, 7);
@@ -41,46 +58,91 @@ export const credits = usage({
 });
 ```
 
-Each user gets a new budget at the start of each UTC month. The app sets
-the [hold, limit, and token prices](/docs/usage/quote).
+| Callback        | What your app decides                                        |
+| --------------- | ------------------------------------------------------------ |
+| `quote`         | Reserve 200 credits from the user's monthly allowance.       |
+| `toCredits`     | Charge one credit per input token and four per output token. |
+| `canReadBudget` | Let the owner read the current month's balance over HTTP.    |
 
-## Install on the instance
+The month in the ID changes at midnight UTC on the first of each month.
+New turns use a new budget. A turn that started last month still settles
+against last month's budget.
+
+### Install on the instance [step]
+
+Import `credits` and add it to the `plugins` array on your existing
+instance. Here's the [quickstart](/docs/quickstart#define-the-agent)
+with those two changes.
 
 ```ts title="lib/agents.ts"
+import { openai } from "@ai-sdk/openai";
 import { dimahAgent } from "@dimah-agent/server";
+import { auth } from "@/lib/auth";
 import { credits } from "./credits";
 
 export const agents = dimahAgent({
-  resolveSubject,
-  agents: { support: { model } },
+  async resolveSubject({ request }) {
+    const session = await auth.api.getSession({ headers: request.headers });
+    return session ? { id: session.user.id } : null;
+  },
+  agents: {
+    support: {
+      model: openai("gpt-4.1-mini"),
+      instructions: "Help with support tickets. Keep replies brief.",
+    },
+  },
   plugins: [credits],
 });
 ```
 
-Both chat and jobs now reserve 200 credits per turn. If only 150 remain,
-the server returns `QUOTA_EXCEEDED` before opening tools or calling the model.
+The server now checks every turn before opening tools. If the database
+is unavailable, the turn stops with `STORE_UNAVAILABLE`.
 
-## Recover interrupted turns
+### Schedule cleanup [step]
 
-Schedule [`agents.usage.releaseExpired()`](/docs/usage/budgets) in your app.
-It clears expired reservations even when the process that started a turn
-never finished it.
+```ts title="jobs/cleanup.ts"
+import { agents } from "@/lib/agents";
 
-For a failed charge with reported usage, persist the failure event and use
-[settlement recovery](/docs/usage/holds) from server code.
+export async function cleanup() {
+  return agents.usage.releaseExpired();
+}
+```
+
+Run this function from a recurring server job. If a process stops mid-turn,
+[cleanup](/docs/usage/budgets#clean-up-expired-holds) refunds expired
+pending holds and keeps the full amount of expired liable holds.
+
+## Check the first charge
+
+Run a turn as a known user, then [read the balance](/docs/usage/budgets)
+on the server. With 60 input tokens and 20 output tokens, the example
+charges `60 + 4 × 20 = 140` credits. A fresh budget will show `used: 140`
+and `remaining: 9860`.
+
+**The hold is an estimate.** If the same turn costs 250, the plugin
+records all 250 credits, even if this takes the budget past its limit.
+[Choose a hold and token prices](/docs/usage/quote) that fit your agent.
 
 ## Test without a database
 
+To test a credit limit in memory, use `createMemoryLedger()` in place of
+the database client. This example lets two 50-credit turns finish before
+the next one would exceed the 100-credit limit.
+
 ```ts
+import { usage } from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
 
 const credits = usage({
   ledger: createMemoryLedger(),
-  quote,
-  toCredits,
-  canReadBudget,
+  quote: ({ subject }) => ({
+    hold: 50,
+    budgets: [{ id: subject.id, limit: 100 }],
+  }),
+  toCredits: () => 50,
+  canReadBudget: () => false,
 });
 ```
 
-Pass exactly one of `client` or `ledger`. The test ledger lives in the current
-process. Use a shared database for production.
+Pass exactly one of `client` or `ledger`. The test ledger only exists in
+the current process. Use a shared database for production.
