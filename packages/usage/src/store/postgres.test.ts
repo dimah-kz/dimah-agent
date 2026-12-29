@@ -77,7 +77,13 @@ async function race(client: AgentUsageClient) {
   expect(await ledger.budget("month")).toMatchObject({ used: 30 });
 
   const duplicate = await Promise.allSettled(
-    Array.from({ length: 6 }, () => ledger.admit(attempt("duplicate"))),
+    Array.from({ length: 6 }, () =>
+      ledger.admit({
+        ...attempt("duplicate"),
+        agent: "sales",
+        subjectId: "dara",
+      }),
+    ),
   );
   expect(duplicate.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   for (const result of duplicate.filter((r) => r.status === "rejected")) {
@@ -93,18 +99,27 @@ async function race(client: AgentUsageClient) {
     settledCredits: 30,
     counts: { released: 1, settled: 10 },
   });
+  const scope = { budgetId: "month", agent: "support", subjectId: "arya" };
+  expect(await ledger.summary(scope)).toMatchObject({
+    settledCredits: 30,
+    counts: { released: 0, settled: 10 },
+  });
+  expect(
+    (await ledger.listHolds({ ...scope, status: "released" })).holds,
+  ).toEqual([]);
   const first = await ledger.listHolds({
-    budgetId: "month",
+    ...scope,
     status: "settled",
     limit: 5,
   });
   expect(first.nextCursor).toBeTruthy();
   const next = await ledger.listHolds({
-    budgetId: "month",
+    ...scope,
     status: "settled",
     limit: 5,
     cursor: first.nextCursor ?? "",
   });
+  expect(next.nextCursor).toBeNull();
   expect(
     new Set([...first.holds, ...next.holds].map((row) => row.id)).size,
   ).toBe(10);

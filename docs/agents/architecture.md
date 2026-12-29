@@ -192,6 +192,11 @@ Build in this order. Do not start a later row while the row above does not work.
 
 ## Open
 
+### Shared budget reporting
+
+- `summary` and `listHolds` accept optional exact `agent` and `subjectId` filters. Combine them with the admission time window and budget membership. A summary still requires one budget. Only the list accepts a status and pagination.
+- Use the same retained attempts for totals and pages. Advance internal scans across batches with no matches and resume public pages after the last returned attempt. Filters leave balances, admission and access checks unchanged.
+
 ### Operation lookup
 
 - When a worker loses the result of a turn, `agents.usage.getOperation` looks up the open or settled attempt by subject ID, agent, trigger and operation ID. A released attempt leaves the key free. A different operation on the same message has its own key.

@@ -64,11 +64,17 @@ export function createMemoryLedger(): UsageStore {
 
   return {
     ...historyApi({
-      async positions({ status, budgetId, from, to }, after, limit) {
+      async positions(
+        { status, budgetId, agent, subjectId, from, to },
+        after,
+        limit,
+      ) {
         return [...history.values()]
           .filter(
             (row) =>
               (!status || row.status === status) &&
+              (agent === undefined || row.agent === agent) &&
+              (subjectId === undefined || row.subjectId === subjectId) &&
               (!budgetId || row.budgets.some(({ id }) => id === budgetId)) &&
               (!from || row.createdAt >= from) &&
               (!to || row.createdAt < to) &&
@@ -79,7 +85,7 @@ export function createMemoryLedger(): UsageStore {
           .sort((a, b) => +b.createdAt - +a.createdAt || (a.id < b.id ? 1 : -1))
           .slice(0, limit);
       },
-      async read(ids, status) {
+      async read(ids, { status } = {}) {
         return structuredClone(
           rows(ids).filter((row) => !status || row.status === status),
         );

@@ -44,15 +44,19 @@ export interface HoldSnapshot extends Position, Metrics {
   closeReason: "usage" | "release" | "expired" | null;
 }
 
-interface Window {
+interface HistoryFilters {
+  budgetId?: string;
+  /** Exact agent name recorded at admission. */
+  agent?: string;
+  /** Exact subject ID recorded at admission. */
+  subjectId?: string;
   /** Inclusive admission time. */
   from?: Date;
   /** Exclusive admission time. */
   to?: Date;
 }
 
-export interface ListHoldsInput extends Window {
-  budgetId?: string;
+export interface ListHoldsInput extends HistoryFilters {
   status?: HoldStatus;
   limit?: number;
   cursor?: string;
@@ -63,7 +67,7 @@ export interface HoldPage {
   nextCursor: string | null;
 }
 
-export interface SummaryInput extends Window {
+export interface SummaryInput extends HistoryFilters {
   budgetId: string;
 }
 
@@ -90,18 +94,16 @@ export interface HistoryApi {
   pruneHistory(input: PruneHistoryInput): Promise<{ pruned: number }>;
 }
 
+export type HistoryQuery = Omit<ListHoldsInput, "limit" | "cursor">;
+
 interface HistoryStore {
   positions(
-    input: ListHoldsInput,
+    input: HistoryQuery,
     after: Position | undefined,
     limit: number,
   ): Promise<Position[]>;
-  read(
-    ids: string[],
-    status?: HoldStatus,
-    budgetId?: string,
-  ): Promise<HoldSnapshot[]>;
-  metrics(ids: string[]): Promise<Metrics[]>;
+  read(ids: string[], query?: HistoryQuery): Promise<HoldSnapshot[]>;
+  metrics(ids: string[], query: HistoryQuery): Promise<Metrics[]>;
   prune(before: Date, limit: number): Promise<number>;
 }
 
@@ -115,16 +117,23 @@ function date(input: Date): Date {
   return new Date(input);
 }
 
-function filters({ from, to, budgetId, status }: ListHoldsInput) {
+function filters(
+  { from, to, budgetId, agent, subjectId }: HistoryFilters,
+  status?: HoldStatus,
+): HistoryQuery {
   if (budgetId !== undefined && !isUsageId(budgetId))
     throw new RangeError("Invalid budget id.");
+  if (agent !== undefined && !isUsageId(agent))
+    throw new RangeError("Invalid agent name.");
+  if (subjectId !== undefined && !isUsageId(subjectId))
+    throw new RangeError("Invalid subject id.");
   if (status !== undefined && !statuses.includes(status))
     throw new RangeError("Invalid hold status.");
   const start = from === undefined ? undefined : date(from);
   const end = to === undefined ? undefined : date(to);
   if (start && end && start >= end)
     throw new RangeError("Expected from before to.");
-  return { from: start, to: end, budgetId, status };
+  return { from: start, to: end, budgetId, agent, subjectId, status };
 }
 
 function batchSize(value: number) {
@@ -161,6 +170,18 @@ function position(value: string): Position {
 }
 
 export function historyApi(store: HistoryStore): HistoryApi {
+  // Advance by the last candidate even when the hold filters exclude
+  // every row in a batch of budget links.
+  async function* batches(query: HistoryQuery, size: number, after?: Position) {
+    for (;;) {
+      const keys = await store.positions(query, after, size);
+      if (!keys.length) return;
+      yield keys.map(({ id }) => id);
+      if (keys.length < size) return;
+      after = keys.at(-1);
+    }
+  }
+
   return {
     async getHold({ id }) {
       if (!validId(id)) throw new RangeError("Invalid hold id.");
@@ -168,52 +189,42 @@ export function historyApi(store: HistoryStore): HistoryApi {
     },
 
     async listHolds(input = {}) {
-      const query = filters(input);
+      const query = filters(input, input.status);
       const limit = batchSize(input.limit ?? 50);
-      let after =
+      const after =
         input.cursor === undefined ? undefined : position(input.cursor);
       const holds: HoldSnapshot[] = [];
-      // Budget membership and status live in separate tables. Advance past
-      // nonmatching rows, but expose a cursor only for the last returned row.
-      const size = query.budgetId && query.status ? 100 : limit + 1;
-      for (;;) {
-        const keys = await store.positions(query, after, size);
-        if (!keys.length) break;
-        const rows = await store.read(
-          keys.map((key) => key.id),
-          query.status,
-          query.budgetId,
-        );
+      const size =
+        query.budgetId && (query.status || query.agent || query.subjectId)
+          ? 100
+          : limit + 1;
+      for await (const ids of batches(query, size, after)) {
+        const rows = await store.read(ids, query);
         const byId = new Map(rows.map((row) => [row.id, row]));
-        for (const key of keys) {
-          const hold = byId.get(key.id);
+        for (const id of ids) {
+          const hold = byId.get(id);
           if (
             !hold ||
             (query.budgetId &&
               !hold.budgets.some(({ id }) => id === query.budgetId))
           )
             continue;
+          // Resume after the last returned hold, never the lookahead row.
           const last = holds.at(-1);
           if (last && holds.length === limit)
             return { holds, nextCursor: cursor(last) };
           holds.push(hold);
         }
-        if (keys.length < size) break;
-        after = keys.at(-1);
       }
       return { holds, nextCursor: null };
     },
 
     async summary(input) {
-      if (!isUsageId(input.budgetId))
+      const query = filters(input);
+      if (query.budgetId === undefined)
         throw new RangeError("Invalid budget id.");
-      const query = filters({
-        budgetId: input.budgetId,
-        from: input.from,
-        to: input.to,
-      });
       const result: UsageSummary = {
-        budgetId: input.budgetId,
+        budgetId: query.budgetId,
         counts: { pending: 0, liable: 0, settled: 0, released: 0 },
         reservedCredits: 0,
         settledCredits: 0,
@@ -224,11 +235,8 @@ export function historyApi(store: HistoryStore): HistoryApi {
         cacheWriteTokens: null,
         reasoningTokens: null,
       };
-      let after: Position | undefined;
-      for (;;) {
-        const keys = await store.positions(query, after, 100);
-        if (!keys.length) break;
-        for (const row of await store.metrics(keys.map((key) => key.id))) {
+      for await (const ids of batches(query, 100)) {
+        for (const row of await store.metrics(ids, query)) {
           result.counts[row.status]++;
           if (row.status === "settled") {
             result.settledCredits = asNumber(
@@ -246,8 +254,6 @@ export function historyApi(store: HistoryStore): HistoryApi {
             );
           }
         }
-        if (keys.length < 100) break;
-        after = keys.at(-1);
       }
       return result;
     },

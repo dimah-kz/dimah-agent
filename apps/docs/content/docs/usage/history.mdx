@@ -1,8 +1,9 @@
 ---
 title: Usage history
 metaTitle: Inspect charges, summarize usage, and prune history
-description: Look up a single charge, review a budget’s activity, or remove old attempt details while keeping retry protection.
-keywords: [getHold, getOperation, listHolds, usage summary, pruneHistory]
+description: Look up a charge, filter a shared budget by agent or subject, and prune old attempts while keeping retry protection.
+keywords:
+  [getHold, getOperation, listHolds, usage summary, subjectId, pruneHistory]
 icon: ListClock
 ---
 
@@ -102,6 +103,8 @@ the higher attempt ID comes first. To fetch the next page, send
 | Option       | Meaning                                                                                    |
 | ------------ | ------------------------------------------------------------------------------------------ |
 | `budgetId`   | Include holds linked to this budget. Omit for all budgets.                                 |
+| `agent`      | Match the agent name recorded when the turn started.                                       |
+| `subjectId`  | Match the subject's `id` from chat or a background job.                                    |
 | `status`     | Filter by `pending`, `liable`, `settled`, or `released`.                                   |
 | `from`, `to` | Filter by creation time. Pass `Date` values. The start is inclusive and the end exclusive. |
 | `limit`      | Page size from 1 to 100. Defaults to 50.                                                   |
@@ -109,19 +112,32 @@ the higher attempt ID comes first. To fetch the next page, send
 
 ## Summarize a budget
 
-For a monthly report, pass the start of the month and the start of the
-following month. This includes attempts created during December, even
-if they closed in January.
+To see how much of a team's budget one member used with `support`, pass
+the same filters to both methods. `summary` gives you the totals and
+`listHolds` gives you the attempts behind them.
 
 ```ts
-const report = await agents.usage.summary({
+const filters = {
   budgetId,
+  agent: "support",
+  subjectId: userId,
   from: new Date("2026-12-01T00:00:00Z"),
   to: new Date("2027-01-01T00:00:00Z"),
-});
+};
+
+const report = await agents.usage.summary(filters);
+const firstPage = await agents.usage.listHolds({ ...filters, limit: 50 });
 ```
 
-Only `budgetId` is required. Each hold counts once in each linked budget.
+Only `budgetId` is required for `summary`. Omit `subjectId` for everyone's
+use of `support`, or omit `agent` for that member's use across agents.
+Both methods match all supplied filters. Names and IDs follow the
+[same rules as reservations](/docs/usage/holds#valid-ids), including
+case and whitespace.
+
+The report covers all matching attempts created in December, even if they
+closed in January. Each hold counts once in each linked budget. The
+`status`, `limit`, and `cursor` options apply only to `listHolds`.
 
 | Result                                                   | Meaning                                                     |
 | -------------------------------------------------------- | ----------------------------------------------------------- |

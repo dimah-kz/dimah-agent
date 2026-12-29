@@ -4,6 +4,7 @@ import {
   usage,
   type OperationKey,
   type OperationSnapshot,
+  type SummaryInput,
 } from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
 import { Output } from "ai";
@@ -125,7 +126,7 @@ assert.equal(
 
 const structured = await agents.api.generate({
   agent: "summary",
-  subject,
+  subject: { ...subject, id: "dara" },
   context: { projectId: subject.orgId },
   prompt: "hello",
   idempotencyKey: "choice-output",
@@ -134,3 +135,15 @@ const structured = await agents.api.generate({
 const choice: "ok" | "retry" = structured.output;
 assert.equal(choice, "ok");
 assert.equal((await agents.usage.budget({ id: subject.orgId })).used, 4);
+
+const scope: SummaryInput = {
+  budgetId: subject.orgId,
+  agent: "summary",
+  subjectId: subject.id,
+};
+assert.equal((await agents.usage.summary(scope)).settledCredits, 2);
+const page = await agents.usage.listHolds({ ...scope, status: "settled" });
+assert.deepEqual(
+  page.holds.map(({ id }) => id),
+  [result.attemptId],
+);

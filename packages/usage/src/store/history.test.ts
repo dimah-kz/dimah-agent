@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { migrate } from "../migrate";
 import { testDatabases } from "../test/databases";
 import { createFumaLedger } from "./fuma-ledger";
+import type { ListHoldsInput } from "./history";
 import type { UsageStore } from "./ledger";
 import { createMemoryLedger } from "./memory-ledger";
 
@@ -207,23 +208,186 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   });
 }
 
-it("keeps the in-memory history consistent with the adapters", async () => {
-  expect.hasAssertions();
-  await checkHistory(createMemoryLedger(), async () => {});
-});
-
-describe.each(testDatabases)("$name history", (factory) => {
-  it("preserves active holds and settled retries across setup and pruning", async () => {
-    expect.hasAssertions();
-    const { client, close } = await factory.create();
-    try {
-      await checkHistory(createFumaLedger(client), async () => {
-        if (factory.name.startsWith("kysely")) await migrate(client);
-      });
-    } finally {
-      await close();
-    }
+async function checkFilters(ledger: UsageStore) {
+  const from = new Date();
+  const to = new Date(+from + 1);
+  const scope = { budgetId: "team", subjectId: " آریا ", agent: "support" };
+  const turn = (id: string) => ({
+    holdId: id,
+    subjectId: scope.subjectId,
+    agent: scope.agent,
+    userMessageId: id,
+    operationId: id,
+    trigger: "generate" as const,
+    now: from,
+    pendingTtlMs: 60_000,
+    quote: {
+      hold: 10,
+      budgets: [
+        { id: "team", limit: 500 },
+        { id: "month", limit: 500 },
+      ],
+    },
   });
+  const settled = turn("a");
+  const otherSubject = { ...turn("b"), subjectId: scope.subjectId.trim() };
+  const otherAgent = { ...turn("c"), agent: "Support" };
+  for (const attempt of [settled, otherSubject, otherAgent]) {
+    await ledger.admit(attempt);
+    await ledger.markLiable(attempt, 60_000);
+  }
+  await ledger.settle({
+    ...settled,
+    credits: 6,
+    inputTokens: 4,
+    outputTokens: 0,
+  });
+  await ledger.settle({ ...otherSubject, credits: 12 });
+  await ledger.settle({ ...otherAgent, credits: 3, outputTokens: 1 });
+  await ledger.admit(turn("d"));
+  await ledger.markLiable(turn("d"), 60_000);
+  await ledger.admit(turn("e"));
+  await ledger.release(turn("e"));
+  await ledger.admit({ ...turn("f"), now: to });
+  await ledger.admit({
+    ...turn("g"),
+    quote: { hold: 10, budgets: [{ id: "month", limit: 500 }] },
+  });
+
+  const window = { ...scope, from, to };
+  const page = await ledger.listHolds(window);
+  expect(page.holds.map(({ id }) => id)).toEqual(["e", "d", "a"]);
+  expect(page.nextCursor).toBeNull();
+  expect(await ledger.summary(window)).toMatchObject({
+    counts: { pending: 0, liable: 1, settled: 1, released: 1 },
+    reservedCredits: 10,
+    settledCredits: 6,
+    inputTokens: 4,
+    outputTokens: 0,
+    unreported: 0,
+  });
+  expect(
+    await ledger.summary({ budgetId: "team", subjectId: scope.subjectId }),
+  ).toMatchObject({
+    settledCredits: 9,
+    reservedCredits: 20,
+    outputTokens: 1,
+    unreported: 0,
+  });
+  expect(
+    await ledger.summary({ budgetId: "team", agent: scope.agent }),
+  ).toMatchObject({
+    settledCredits: 18,
+    reservedCredits: 20,
+    outputTokens: 0,
+    unreported: 1,
+  });
+  expect(await ledger.summary({ ...scope, agent: "missing" })).toMatchObject({
+    counts: { pending: 0, liable: 0, settled: 0, released: 0 },
+    reservedCredits: 0,
+    settledCredits: 0,
+    inputTokens: null,
+    outputTokens: null,
+  });
+  expect(await ledger.budget("team")).toMatchObject({ used: 41 });
+
+  const ids = async (input: ListHoldsInput) =>
+    (await ledger.listHolds(input)).holds.map(({ id }) => id);
+  expect(await ids({ agent: scope.agent, status: "settled" })).toEqual([
+    "b",
+    "a",
+  ]);
+  expect(await ids({ subjectId: scope.subjectId, status: "settled" })).toEqual([
+    "c",
+    "a",
+  ]);
+  expect(await ids({ ...scope, status: "settled" })).toEqual(["a"]);
+  expect(await ids({ ...scope, status: "pending" })).toEqual(["f"]);
+  expect(await ids({ ...scope, from: to })).toEqual(["f"]);
+  expect(await ids({ agent: scope.agent, subjectId: scope.subjectId })).toEqual(
+    ["f", "g", "e", "d", "a"],
+  );
+  await ledger.pruneHistory({ before: new Date(Date.now() + 1000) });
+  expect(await ids(scope)).toEqual(["f", "d"]);
+  expect(await ledger.summary(scope)).toMatchObject({
+    counts: { pending: 1, liable: 1, settled: 0, released: 0 },
+    reservedCredits: 20,
+    settledCredits: 0,
+    inputTokens: null,
+  });
+  expect(await ledger.budget("team")).toMatchObject({ used: 41 });
+}
+
+describe.each([...testDatabases, { name: "memory", create: undefined }])(
+  "$name history",
+  (factory) => {
+    async function withLedger(check: typeof checkHistory) {
+      if (!factory.create) return check(createMemoryLedger(), async () => {});
+      const { client, close } = await factory.create();
+      try {
+        await check(createFumaLedger(client), async () => {
+          if (factory.name.startsWith("kysely")) await migrate(client);
+        });
+      } finally {
+        await close();
+      }
+    }
+
+    it("preserves active holds and settled retries across setup and pruning", async () => {
+      expect.hasAssertions();
+      await withLedger(checkHistory);
+    });
+
+    it("filters a shared budget by exact subject, agent and admission time", async () => {
+      expect.hasAssertions();
+      await withLedger(checkFilters);
+    });
+  },
+);
+
+it("paginates sparse budget matches across empty batches at the same timestamp", async () => {
+  const sqlite = testDatabases.find(
+    ({ name }) => name === "kysely + better-sqlite3",
+  );
+  if (!sqlite) throw new Error("Missing SQLite test database");
+  const { client, close } = await sqlite.create();
+  try {
+    const ledger = createFumaLedger(client);
+    const now = new Date();
+    const scope = { budgetId: "team", agent: "support", subjectId: "arya" };
+    // Descending IDs 201..102 yield no matches. Only 101 and 000 match
+    // in the next two batches, so a one-row page must look past 100 misses.
+    for (let i = 0; i < 202; i++) {
+      const id = String(i).padStart(3, "0");
+      await ledger.admit({
+        holdId: id,
+        agent: i > 101 ? "sales" : scope.agent,
+        subjectId: i > 0 && i < 101 ? "other" : scope.subjectId,
+        userMessageId: id,
+        operationId: id,
+        trigger: "generate",
+        quote: { hold: 1, budgets: [{ id: scope.budgetId, limit: 202 }] },
+        now,
+        pendingTtlMs: 60_000,
+      });
+    }
+    const first = await ledger.listHolds({ ...scope, limit: 1 });
+    expect(first.holds.map(({ id }) => id)).toEqual(["101"]);
+    expect(first.nextCursor).toBeTruthy();
+    const last = await ledger.listHolds({
+      ...scope,
+      limit: 1,
+      cursor: first.nextCursor ?? "",
+    });
+    expect(last.holds.map(({ id }) => id)).toEqual(["000"]);
+    expect(last.nextCursor).toBeNull();
+    expect(await ledger.summary(scope)).toMatchObject({
+      reservedCredits: 2,
+      counts: { pending: 2 },
+    });
+  } finally {
+    await close();
+  }
 });
 
 it("validates pagination, windows and cleanup before touching history", async () => {
@@ -237,6 +401,18 @@ it("validates pagination, windows and cleanup before touching history", async ()
   ]) {
     await expect(ledger.listHolds(input)).rejects.toThrow(RangeError);
   }
+  for (const value of [" ", "a\0b", "\ud800", "x".repeat(256)]) {
+    for (const input of [{ agent: value }, { subjectId: value }]) {
+      await expect(ledger.listHolds(input)).rejects.toThrow(RangeError);
+      await expect(ledger.summary({ budgetId: "a", ...input })).rejects.toThrow(
+        RangeError,
+      );
+    }
+  }
+  await expect(
+    // @ts-expect-error A subject alone cannot select a budget for a report.
+    ledger.summary({ subjectId: "arya" }),
+  ).rejects.toThrow(RangeError);
   await expect(
     ledger.summary({ budgetId: "a", from: new Date(1), to: new Date(1) }),
   ).rejects.toThrow(RangeError);

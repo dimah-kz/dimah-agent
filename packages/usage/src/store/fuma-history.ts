@@ -1,9 +1,12 @@
+import type { FindManyOptions } from "fumadb/query";
 import type { UsageOrm as Orm } from "../fuma-db";
 import { isTurnTrigger } from "../schema/identifiers";
+import type { usageSchema } from "../schema/schema";
 import { asNumber, usageError } from "./credits";
 import {
   historyApi,
   tokenFields,
+  type HistoryQuery,
   type HoldSnapshot,
   type HoldStatus,
 } from "./history";
@@ -45,11 +48,31 @@ function openStatus(status?: HoldStatus) {
   return status === "pending" || status === "liable";
 }
 
+type HoldWhere = NonNullable<
+  FindManyOptions<typeof usageSchema.tables.usageHold>["where"]
+>;
+
+// A budget scan starts from links. Apply the same predicates to its
+// candidate IDs as a scan that starts directly from holds.
+function holdWhere(
+  { agent, subjectId, status }: HistoryQuery,
+  ids?: string[],
+): HoldWhere {
+  return (b) =>
+    b.and(
+      ids ? b("id", "in", ids) : true,
+      agent !== undefined ? b("agent", "=", agent) : true,
+      subjectId !== undefined ? b("subjectId", "=", subjectId) : true,
+      status !== undefined ? b("status", "=", status) : true,
+    );
+}
+
 export function fumaHistory(
   withStore: <T>(run: (db: Orm) => Promise<T>) => Promise<T>,
 ) {
   return historyApi({
-    positions({ budgetId, status, from, to }, after, limit) {
+    positions(query, after, limit) {
+      const { budgetId, status, from, to } = query;
       return withStore(async (db) => {
         // Each (time, ID) pair is unique. FumaDB's grouped query preserves
         // multi-column ordering on Prisma as well as Kysely and Drizzle.
@@ -84,11 +107,12 @@ export function fumaHistory(
             createdAt: group.createdAt,
           }));
         }
+        const matches = holdWhere(query);
         const rows = await db.aggregate("usageHold", {
           groupBy: ["createdAt", "id"],
           where: (b) =>
             b.and(
-              status ? b("status", "=", status) : true,
+              matches(b),
               from ? b("createdAt", ">=", from) : true,
               to ? b("createdAt", "<", to) : true,
               after
@@ -111,7 +135,8 @@ export function fumaHistory(
       });
     },
 
-    read(ids, status, budgetId) {
+    read(ids, query = {}) {
+      const { status, budgetId } = query;
       return withStore(async (db) => {
         if (budgetId && openStatus(status)) {
           const membership = await db.findMany("usageHoldBudget", {
@@ -123,8 +148,7 @@ export function fumaHistory(
           ids = membership.map(({ holdId }) => holdId);
         }
         const holds = await db.findMany("usageHold", {
-          where: (b) =>
-            b.and(b("id", "in", ids), status ? b("status", "=", status) : true),
+          where: holdWhere(query, ids),
         });
         if (!holds.length) return [];
         const links = await db.findMany("usageHoldBudget", {
@@ -180,7 +204,7 @@ export function fumaHistory(
       });
     },
 
-    metrics(ids) {
+    metrics(ids, query) {
       return withStore(async (db) => {
         const rows = await db.findMany("usageHold", {
           select: [
@@ -189,7 +213,7 @@ export function fumaHistory(
             "settledCredits",
             ...tokenFields,
           ],
-          where: (b) => b("id", "in", ids),
+          where: holdWhere(query, ids),
         });
         return rows.map(metrics);
       });
