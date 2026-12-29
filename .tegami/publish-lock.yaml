@@ -70,6 +70,9 @@ core:packages:
       - 2026-12-29-usage-schema.md
     id: npm:@dimah-agent/usage
     updated: true
+npm:mark-latest:
+  - id: npm:@dimah-agent/server
+  - id: npm:@dimah-agent/usage
 npm:packages:
   - distTag: latest
     id: npm:@dimah-agent/server
