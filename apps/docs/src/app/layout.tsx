@@ -14,10 +14,15 @@ import {
 import { siteJsonLd } from "@/lib/structured-data";
 import { JsonLd } from "@/components/json-ld";
 import { siteAuthor } from "@/lib/author";
-import { getSiteUrl, isPublicDocsDeploy } from "@/lib/site-url";
+import {
+  getSiteUrl,
+  isProductionDeploy,
+  isPublicDocsDeploy,
+} from "@/lib/site-url";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MotionProvider } from "@/components/motion-provider";
 import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 
 const fontSans = localFont({
   src: "../assets/og/geist-latin.woff2",
@@ -97,7 +102,12 @@ export default function Layout({ children }: LayoutProps<"/">) {
             <TooltipProvider>{children}</TooltipProvider>
           </MotionProvider>
         </RootProvider>
-        <Analytics />
+        {isProductionDeploy() && (
+          <>
+            <Analytics />
+            <SpeedInsights />
+          </>
+        )}
       </Body>
     </html>
   );
