@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createAgentEndpoint, dimahAgent } from "@dimah-agent/server";
-import { usage } from "@dimah-agent/usage";
+import {
+  usage,
+  type OperationKey,
+  type OperationSnapshot,
+} from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
 import { Output } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
@@ -101,6 +105,19 @@ assert.equal(result.text, "ok");
 // @ts-expect-error Plain text calls do not promise a parsed result.
 assert.equal(result.output, undefined);
 assert.equal((await agents.usage.budget({ id: subject.orgId })).used, 2);
+const key: OperationKey = {
+  subjectId: subject.id,
+  agent: "summary",
+  trigger: "generate",
+  operationId: "job",
+};
+const operation: OperationSnapshot | null =
+  await agents.usage.getOperation(key);
+assert.deepEqual(operation, {
+  attemptId: result.attemptId,
+  status: "settled",
+  pruned: false,
+});
 assert.equal(
   (await agents.usage.getHold({ id: result.attemptId }))?.metadata?.agents,
   "summary",

@@ -13,6 +13,8 @@ export {
 export type {
   BudgetQuote,
   BudgetSnapshot,
+  OperationKey,
+  OperationSnapshot,
   RecoveryInput,
   SettlementResult,
   UsageQuote,

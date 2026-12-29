@@ -2,13 +2,14 @@
 title: Usage history
 metaTitle: Inspect charges, summarize usage, and prune history
 description: Look up a single charge, review a budget’s activity, or remove old attempt details while keeping retry protection.
-keywords: [getHold, listHolds, usage summary, pruneHistory]
+keywords: [getHold, getOperation, listHolds, usage summary, pruneHistory]
 icon: ListClock
 ---
 
 If a customer asks why their balance dropped, start with the attempt
-ID from their request. If you only know their budget, [list recent
-attempts](#list-recent-attempts) instead.
+ID from their request. You can also [look up an operation](#find-an-operation)
+by job or message ID, or [list recent attempts](#list-recent-attempts)
+for a budget.
 
 These methods run on the server and skip `canReadBudget`. A single
 record can reveal other budgets and their limits. Check access before
@@ -44,6 +45,42 @@ final charge was 140. The reservation has already been replaced.
 The ledger also stores reported input, output, cache, and reasoning token
 counts. A missing count stays `null`. A reported zero stays zero. Your app
 stores [messages and replies](/docs/chat-history) separately.
+
+## Find an operation
+
+If a worker lost the first response and a retry returns `TURN_SETTLED`,
+the error's `attemptId` belongs to the retry. Use the original job key
+to find the attempt that incurred the charge.
+
+```ts
+const operation = await agents.usage.getOperation({
+  subjectId: job.userId,
+  agent: "support",
+  trigger: "generate",
+  operationId: job.id,
+});
+```
+
+For chat, use the [trigger and operation ID](/docs/usage/holds#retry-or-start-a-new-operation)
+from the original turn. Supply all four fields.
+
+| Result                            | Meaning                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| `status: "pending"` or `"liable"` | The attempt still holds credits.                                                    |
+| `status: "settled"`               | The ledger recorded a final charge. Your app stores the reply separately.           |
+| `null`                            | No open or settled attempt matches the key. A released attempt leaves its key free. |
+
+Use `operation.attemptId` with [`getHold`](#find-an-attempt) to inspect
+the charge. When `operation.pruned` is true, only the settled key remains
+and `getHold` returns `null`.
+
+The lookup takes a snapshot. Another request can start immediately, and
+a different operation on the same chat message can still block a turn.
+Always reuse the original key on [retries](/docs/usage/holds).
+
+If you upgraded from development schema `1.0.0`, keys pruned before
+the upgrade lack a trigger. The same key matches both `generate` and
+`submit-message`, just as it does during a retry.
 
 ## List recent attempts
 

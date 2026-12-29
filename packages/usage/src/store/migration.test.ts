@@ -107,6 +107,21 @@ describe.each(testDatabases.filter((db) => db.name.startsWith("kysely")))(
         await expect(
           ledger.admit({ ...turn("old-a"), trigger: "submit-message" }),
         ).rejects.toMatchObject({ code: "TURN_SETTLED" });
+        for (const trigger of ["generate", "submit-message"] as const) {
+          expect(
+            await ledger.getOperation({ ...turn("old-a"), trigger }),
+          ).toEqual({
+            status: "settled",
+            attemptId: "old-a",
+            pruned: true,
+          });
+        }
+        expect(
+          await ledger.getOperation({
+            ...turn("old-a"),
+            trigger: "regenerate-message",
+          }),
+        ).toBeNull();
         expect(await ledger.budget("team")).toMatchObject({ used: 15 });
       } finally {
         await close();

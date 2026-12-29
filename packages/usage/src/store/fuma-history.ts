@@ -1,4 +1,5 @@
 import type { UsageOrm as Orm } from "../fuma-db";
+import { isTurnTrigger } from "../schema/identifiers";
 import { asNumber, usageError } from "./credits";
 import {
   historyApi,
@@ -150,13 +151,7 @@ export function fumaHistory(
           if (!budgets || budgets.length !== hold.budgetCount)
             throw usageError("STORE_UNAVAILABLE");
           const trigger = hold.trigger;
-          if (
-            (trigger !== "generate" &&
-              trigger !== "submit-message" &&
-              trigger !== "regenerate-message" &&
-              trigger !== "continue") ||
-            hold.source !== sourceFor(trigger)
-          )
+          if (!isTurnTrigger(trigger) || hold.source !== sourceFor(trigger))
             throw usageError("STORE_UNAVAILABLE");
           return {
             id: hold.id,

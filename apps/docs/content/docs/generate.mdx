@@ -114,6 +114,10 @@ an open operation throws `TURN_IN_PROGRESS` and a settled one throws
 `TURN_SETTLED`. Without the plugin the key is still required, and your
 job runner handles duplicate deliveries.
 
+If the worker lost the original `attemptId`, pass the job key to
+[`agents.usage.getOperation`](/docs/usage/history#find-an-operation)
+to check the charge without running the model again.
+
 ## Cancellation
 
 The first of `abortSignal` and the agent's deadline stops the SDK call.

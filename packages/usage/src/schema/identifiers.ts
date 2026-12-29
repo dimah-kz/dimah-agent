@@ -2,6 +2,7 @@ import {
   AgentError,
   SERVER_ERROR_STATUS,
   type TurnContext,
+  type TurnTrigger,
 } from "@dimah-agent/server";
 
 // Apply the same bound to every adapter. Reject strings a driver could
@@ -13,6 +14,15 @@ export function isUsageId(value: unknown): value is string {
     value.trim().length > 0 &&
     !value.includes("\0") &&
     value.isWellFormed()
+  );
+}
+
+export function isTurnTrigger(value: unknown): value is TurnTrigger {
+  return (
+    value === "generate" ||
+    value === "submit-message" ||
+    value === "regenerate-message" ||
+    value === "continue"
   );
 }
 

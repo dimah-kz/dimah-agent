@@ -12,6 +12,8 @@ import {
 import {
   sourceFor,
   type AdmitInput,
+  type OperationKey,
+  type OperationSnapshot,
   type TurnKey,
   type UsageStore,
   type SettlementResult,
@@ -42,6 +44,10 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
 
   return {
     ...fumaHistory(withStore),
+    getOperation(input) {
+      return withStore((db) => findOperation(db, input, "open-or-settled"));
+    },
+
     admit(input) {
       return withStore(async (db) => {
         const budgets = [...input.quote.budgets].sort((a, b) =>
@@ -249,35 +255,52 @@ async function openHold(tx: Orm, input: AdmitInput): Promise<void> {
     throw error;
   }
 
-  const settled = await tx.findFirst("usageHold", {
-    select: ["id"],
+  // The pending row we just inserted already owns the active key.
+  if (await findOperation(tx, input, "settled"))
+    throw usageError("TURN_SETTLED", "This turn already settled.");
+}
+
+async function findOperation(
+  db: Orm,
+  input: OperationKey,
+  scope: "open-or-settled" | "settled",
+): Promise<OperationSnapshot | null> {
+  // Read live history first. A pruning transaction atomically moves the
+  // replay guard from that history into the compact table.
+  const hold = await db.findFirst("usageHold", {
+    select: ["id", "status"],
     where: (b) =>
       b.and(
         b("subjectId", "=", input.subjectId),
         b("agent", "=", input.agent),
         b("trigger", "=", input.trigger),
         b("operationId", "=", input.operationId),
-        b("status", "=", "settled"),
+        scope === "settled"
+          ? b("status", "=", "settled")
+          : b("status", "in", ["pending", "liable", "settled"]),
       ),
   });
-  // Read live history first. A pruning transaction atomically moves the
-  // replay guard from that history into the compact table.
-  const previousSettlement =
-    settled ??
-    (await tx.findFirst("usageSettledTurn", {
-      select: ["id"],
-      where: (b) =>
-        b.and(
-          b("subjectId", "=", input.subjectId),
-          b("agent", "=", input.agent),
-          b("operationId", "=", input.operationId),
-          input.trigger === "generate" || input.trigger === "submit-message"
-            ? b("trigger", "in", [input.trigger, "legacy"])
-            : b("trigger", "=", input.trigger),
-        ),
-    }));
-  if (previousSettlement)
-    throw usageError("TURN_SETTLED", "This turn already settled.");
+  if (hold) {
+    const { id, status } = hold;
+    if (status !== "pending" && status !== "liable" && status !== "settled")
+      throw usageError("STORE_UNAVAILABLE");
+    return { attemptId: id, status, pruned: false };
+  }
+  const compact = await db.findFirst("usageSettledTurn", {
+    select: ["id"],
+    where: (b) =>
+      b.and(
+        b("subjectId", "=", input.subjectId),
+        b("agent", "=", input.agent),
+        b("operationId", "=", input.operationId),
+        input.trigger === "generate" || input.trigger === "submit-message"
+          ? b("trigger", "in", [input.trigger, "legacy"])
+          : b("trigger", "=", input.trigger),
+      ),
+  });
+  return compact
+    ? { attemptId: compact.id, status: "settled", pruned: true }
+    : null;
 }
 
 async function reserveBudget(

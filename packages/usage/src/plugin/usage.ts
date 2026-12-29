@@ -12,11 +12,13 @@ import {
 } from "../store/credits";
 import { createFumaLedger } from "../store/fuma-ledger";
 import type { AgentUsageClient } from "../fuma-db";
-import { assertTurnIds, isUsageId } from "../schema/identifiers";
+import { assertTurnIds, isTurnTrigger, isUsageId } from "../schema/identifiers";
 import { tokenFields, type HistoryApi } from "../store/history";
 import { memoryStore } from "../store/ledger";
 import type {
   BudgetSnapshot,
+  OperationKey,
+  OperationSnapshot,
   TurnKey,
   MemoryLedger,
   RecoveryInput,
@@ -82,6 +84,8 @@ export type UsageOptions<
 };
 
 export interface UsageApi extends HistoryApi {
+  /** Find the open or settled attempt for this key. Released attempts do not block retries. */
+  getOperation: (input: OperationKey) => Promise<OperationSnapshot | null>;
   recoverSettlement: (input: RecoveryInput) => Promise<SettlementResult>;
   budget: (input: { id: string }) => Promise<BudgetSnapshot>;
   releaseExpired: (input?: { now?: Date }) => Promise<{
@@ -136,6 +140,17 @@ export function usage<
   >();
 
   const api: UsageApi = {
+    async getOperation({ subjectId, agent, trigger, operationId }) {
+      if (
+        !isUsageId(subjectId) ||
+        !isUsageId(agent) ||
+        !isTurnTrigger(trigger) ||
+        !isUsageId(operationId)
+      ) {
+        throw new RangeError("Invalid operation key.");
+      }
+      return ledger.getOperation({ subjectId, agent, trigger, operationId });
+    },
     async recoverSettlement({
       id,
       credits,

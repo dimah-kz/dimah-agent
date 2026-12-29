@@ -83,7 +83,7 @@ export const GET = agents.handler;
 - `handler(request) → Response`. better-call routes `POST {basePath}/:agent`. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
 - `agents.routes` lists the routes the handler serves at runtime.
 - `api.generate({ agent, subject, prompt, idempotencyKey })` is the in-process call for a job. It uses the same begin path as `handler`. A job must not fake a `Request` and must not call `streamText` on its own.
-- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
+- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getOperation`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
 - The browser stays on `useChat`.
 
 `connect` attaches the MCP credential. The library does not see a raw token and does not store one. `policy` returns the allow-list. The server deletes every other tool before the model call. `activeTools` alone is not enough: `prepareStep` can turn a tool back on in a later step. If the app supplies `prepareStep`, the server wraps it and intersects the allow-list on every step.
@@ -191,6 +191,11 @@ Build in this order. Do not start a later row while the row above does not work.
 4. React, a CLI, or framework adapters, when the trigger in the package table is true.
 
 ## Open
+
+### Operation lookup
+
+- When a worker loses the result of a turn, `agents.usage.getOperation` looks up the open or settled attempt by subject ID, agent, trigger and operation ID. A released attempt leaves the key free. A different operation on the same message has its own key.
+- Read live holds before compact replay keys, just as admission does. Return the attempt ID and status even after pruning. Keep lookup server-only and advisory. Admission still enforces retries atomically.
 
 ### Decisions for 0.1.0
 

@@ -22,9 +22,21 @@ export interface BudgetSnapshot {
   remaining: number;
 }
 
-export interface AdmitInput extends TurnKey {
+export interface OperationKey {
+  subjectId: string;
+  agent: string;
   trigger: TurnTrigger;
   operationId: string;
+}
+
+export interface OperationSnapshot {
+  attemptId: string;
+  status: "pending" | "liable" | "settled";
+  /** Only the settled replay key remains after pruning. */
+  pruned: boolean;
+}
+
+export interface AdmitInput extends TurnKey, OperationKey {
   modelId?: string;
   provider?: string;
   quote: UsageQuote;
@@ -57,6 +69,7 @@ export interface UsageLedger {
   /** Only called if the provider never started, including a later hook denial. */
   release(input: TurnKey): Promise<void>;
   abandon(input: TurnKey): Promise<void>;
+  getOperation(input: OperationKey): Promise<OperationSnapshot | null>;
   budget(id: string): Promise<BudgetSnapshot>;
   releaseExpired(now: Date): Promise<{ released: number; kept: number }>;
 }
@@ -93,9 +106,7 @@ export function messageKey(
   ]);
 }
 
-export function operationKey(
-  input: Pick<AdmitInput, "subjectId" | "agent" | "trigger" | "operationId">,
-): string {
+export function operationKey(input: OperationKey): string {
   return JSON.stringify([
     input.subjectId,
     input.agent,

@@ -51,6 +51,25 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   });
 
   await reopen();
+  expect(await ledger.getOperation(a)).toEqual({
+    attemptId: "a",
+    status: "settled",
+    pruned: false,
+  });
+  expect(await ledger.getOperation(turn("b"))).toBeNull();
+  expect(await ledger.getOperation(turn("c"))).toEqual({
+    attemptId: "c",
+    status: "liable",
+    pruned: false,
+  });
+  for (const other of [
+    { ...a, subjectId: "other" },
+    { ...a, agent: "other" },
+    { ...a, trigger: "submit-message" as const },
+    { ...a, operationId: "missing" },
+  ]) {
+    expect(await ledger.getOperation(other)).toBeNull();
+  }
   const snapshot = await ledger.getHold({ id: "a" });
   expect(snapshot).toMatchObject({
     status: "settled",
@@ -129,6 +148,14 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   expect(await ledger.pruneHistory({ before })).toEqual({ pruned: 1 });
   expect(await ledger.pruneHistory({ before })).toEqual({ pruned: 0 });
   expect(await ledger.getHold({ id: "a" })).toBeNull();
+  expect(await ledger.getOperation(a)).toEqual({
+    attemptId: "a",
+    status: "settled",
+    pruned: true,
+  });
+  expect(
+    await ledger.getOperation({ ...a, trigger: "submit-message" }),
+  ).toBeNull();
   expect(await ledger.budget("org")).toMatchObject({ used: 25 });
   expect(await ledger.summary({ budgetId: "org" })).toMatchObject({
     settledCredits: 0,
@@ -138,6 +165,11 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
     code: "TURN_SETTLED",
   });
   await ledger.admit({ ...turn("b"), holdId: "retry-b" });
+  expect(await ledger.getOperation(turn("b"))).toEqual({
+    attemptId: "retry-b",
+    status: "pending",
+    pruned: false,
+  });
   const regen = {
     ...retry,
     operationId: "regen-a",
@@ -146,6 +178,12 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   await ledger.admit(regen);
   await ledger.markLiable(regen, 60_000);
   await ledger.releaseExpired(before);
+  expect(await ledger.getOperation(turn("b"))).toBeNull();
+  expect(await ledger.getOperation(regen)).toEqual({
+    attemptId: "retry",
+    status: "settled",
+    pruned: false,
+  });
   expect(await ledger.summary({ budgetId: "org" })).toMatchObject({
     settledCredits: 20,
     reservedCredits: 0,
@@ -155,6 +193,14 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   expect(await ledger.pruneHistory({ before: new Date(+before + 1) })).toEqual({
     pruned: 5,
   });
+  expect(await ledger.getOperation(regen)).toEqual({
+    attemptId: "retry",
+    status: "settled",
+    pruned: true,
+  });
+  expect(
+    await ledger.getOperation({ ...regen, trigger: "continue" }),
+  ).toBeNull();
   expect(await ledger.budget("org")).toMatchObject({ used: 25 });
   await expect(ledger.admit({ ...a, holdId: "again" })).rejects.toMatchObject({
     code: "TURN_SETTLED",

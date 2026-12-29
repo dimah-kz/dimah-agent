@@ -117,6 +117,12 @@ async function race(client: AgentUsageClient) {
         code: "TURN_SETTLED",
       }),
     ),
+    ...winners.map((turn) =>
+      expect(ledger.getOperation(turn)).resolves.toMatchObject({
+        status: "settled",
+        attemptId: turn.holdId,
+      }),
+    ),
   ]);
   expect(pruned.pruned + concurrent.pruned).toBe(11);
   expect((await ledger.listHolds()).holds).toEqual([]);

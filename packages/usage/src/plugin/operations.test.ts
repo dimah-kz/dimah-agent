@@ -20,6 +20,13 @@ const job = {
   prompt: "hello",
   idempotencyKey: "shared",
 };
+const jobKey = {
+  subjectId: subject.id,
+  agent: job.agent,
+  trigger: "generate",
+  operationId: job.idempotencyKey,
+} as const;
+
 function setup(
   agent: AgentDefinition,
   options: Partial<
@@ -46,16 +53,80 @@ function setup(
 }
 
 describe("operation identity", () => {
+  it("rejects malformed operation keys before querying the ledger", async () => {
+    const { agents, ledger } = setup({ model: model() });
+    const lookup = vi.spyOn(ledger[memoryStore], "getOperation");
+    for (const invalid of [
+      { subjectId: " " },
+      { agent: "a\0b" },
+      { operationId: "x".repeat(256) },
+    ]) {
+      await expect(
+        agents.usage.getOperation({ ...jobKey, ...invalid }),
+      ).rejects.toThrow(RangeError);
+    }
+    await expect(
+      // @ts-expect-error Legacy replay keys are internal to the store.
+      agents.usage.getOperation({ ...jobKey, trigger: "legacy" }),
+    ).rejects.toThrow(RangeError);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it("finds the original attempt after a duplicate delivery, even after pruning", async () => {
+    const provider = model();
+    const { agents } = setup({ model: provider });
+    expect(await agents.usage.getOperation(jobKey)).toBeNull();
+    const { attemptId } = await agents.api.generate(job);
+    await expect(agents.api.generate(job)).rejects.toMatchObject({
+      code: "TURN_SETTLED",
+      attemptId: expect.not.stringMatching(attemptId),
+    });
+    expect(await agents.usage.getOperation(jobKey)).toEqual({
+      attemptId,
+      status: "settled",
+      pruned: false,
+    });
+    await agents.usage.pruneHistory({ before: new Date(Date.now() + 1000) });
+    expect(await agents.usage.getHold({ id: attemptId })).toBeNull();
+    expect(await agents.usage.getOperation(jobKey)).toEqual({
+      attemptId,
+      status: "settled",
+      pruned: true,
+    });
+    expect(provider.doGenerateCalls).toHaveLength(1);
+    expect(await agents.usage.budget({ id: "user" })).toMatchObject({
+      used: 5,
+    });
+  });
+
   it("isolates jobs, submits and intentional regenerations, including after pruning", async () => {
     const wait = Promise.withResolvers<void>();
     const provider = model(wait.promise);
     const { agents } = setup({ model: provider });
     const chat = await agents.handler(request("shared"));
-    await agents.api.generate(job);
+    const result = await agents.api.generate(job);
+    expect(
+      await agents.usage.getOperation({ ...jobKey, trigger: "submit-message" }),
+    ).toEqual({
+      attemptId: chat.headers.get("x-dimah-attempt-id"),
+      status: "liable",
+      pruned: false,
+    });
+    expect(await agents.usage.getOperation(jobKey)).toEqual({
+      attemptId: result.attemptId,
+      status: "settled",
+      pruned: false,
+    });
     const overlap = await agents.handler(
       request("shared", "regenerate-message", "op"),
     );
     expect(await overlap.json()).toMatchObject({ code: "TURN_IN_PROGRESS" });
+    const regeneration = {
+      ...jobKey,
+      trigger: "regenerate-message" as const,
+      operationId: "op",
+    };
+    expect(await agents.usage.getOperation(regeneration)).toBeNull();
     wait.resolve();
     await chat.text();
     const regenerate = () =>
@@ -81,6 +152,11 @@ describe("operation identity", () => {
     expect(
       await agents.usage.pruneHistory({ before: new Date(Date.now() + 1000) }),
     ).toEqual({ pruned: 3 });
+    expect(await agents.usage.getOperation(regeneration)).toEqual({
+      attemptId: first.headers.get("x-dimah-attempt-id"),
+      status: "settled",
+      pruned: true,
+    });
     expect(await (await regenerate()).json()).toMatchObject({
       code: "TURN_SETTLED",
     });
