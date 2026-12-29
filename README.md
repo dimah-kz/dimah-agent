@@ -6,13 +6,24 @@ the turn starts. The AI SDK handles generation and streaming.
 
 [![CI](https://github.com/dimah-kz/dimah-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dimah-kz/dimah-agent/actions/workflows/ci.yml)
 
-[Quickstart](apps/docs/content/docs/quickstart.mdx) · [Documentation](apps/docs/content/docs) · [Next.js example](examples/with-nextjs) · [Discussions](https://github.com/dimah-kz/dimah-agent/discussions)
+[Quickstart](https://agent.dimah.dev/docs/quickstart) · [Documentation](https://agent.dimah.dev/docs) · [Next.js example](examples/with-nextjs) · [Discussions](https://github.com/dimah-kz/dimah-agent/discussions)
 
-To try the project before the first npm release, run the [local example](examples/with-nextjs). Once the packages are published, install the server with the AI SDK.
+## Install
+
+Install the server and the AI SDK on Node.js 24 or later.
 
 ```bash
 npm i @dimah-agent/server ai@^7.1.15
 ```
+
+To reserve credits before a turn starts, add the [usage plugin](https://agent.dimah.dev/docs/usage).
+Keep both `@dimah-agent` packages on the same version.
+
+```bash
+npm i @dimah-agent/usage
+```
+
+## Define an agent
 
 ```ts
 import { dimahAgent } from "@dimah-agent/server";
@@ -32,10 +43,10 @@ export const agents = dimahAgent({
 Supply your session lookup, AI SDK model, and tool connection. Only
 `search_code` can reach the model, even if `connect` returns other tools.
 
-| Package                                  | Use it to                                                                    |
-| ---------------------------------------- | ---------------------------------------------------------------------------- |
-| [`@dimah-agent/server`](packages/server) | Stream chat with `agents.handler` or run a job with `agents.api.generate`.   |
-| [`@dimah-agent/usage`](packages/usage)   | Reserve credits in PostgreSQL or SQLite and settle charges from token usage. |
+| Package                                                                    | Use it to                                                                    |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [`@dimah-agent/server`](https://www.npmjs.com/package/@dimah-agent/server) | Stream chat with `agents.handler` or run a job with `agents.api.generate`.   |
+| [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)   | Reserve credits in PostgreSQL or SQLite and settle charges from token usage. |
 
 ## Development
 
