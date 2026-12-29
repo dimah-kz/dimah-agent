@@ -1,110 +1,135 @@
 # @dimah-agent/usage
 
-The [dimah-agent usage plugin](https://agent.dimah.dev/docs/usage) lets chat
-and background jobs share a credit budget. If both need 80 credits and the
-user has 100 left, only one can reserve its credits at a time.
+Give chat and background jobs a shared credit limit in
+[dimah-agent](https://agent.dimah.dev/docs). The plugin reserves credits
+in your PostgreSQL or SQLite database before the model runs. You set the
+limit and decide how much each token costs.
 
-The plugin reserves credits in your database before the model runs.
-Your app sets the limits and converts token usage from the Vercel AI SDK
-into the final charge.
+Suppose a customer has 100 credits left. A message and a background job
+arrive together, each asking to reserve 80. The first reservation leaves
+20 available. The other request stops with `402 QUOTA_EXCEEDED` before
+it reaches the provider.
+
+[Setup guide](https://agent.dimah.dev/docs/usage) · [Database adapters](https://agent.dimah.dev/docs/usage/schema) · [Usage history](https://agent.dimah.dev/docs/usage/history)
+
+## Install
+
+Start with a [working agent](https://agent.dimah.dev/docs/quickstart) on
+Node.js 24 or later. Keep `@dimah-agent/server` and `@dimah-agent/usage`
+on the same version.
 
 ```bash
-npm i @dimah-agent/server @dimah-agent/usage ai@^7.1.15
+npm i @dimah-agent/usage
 ```
 
-Keep both `@dimah-agent` packages on the same version. [Create the tables](https://agent.dimah.dev/docs/usage/schema)
-in PostgreSQL or SQLite using Drizzle, Prisma, or Kysely.
+[Create the tables](https://agent.dimah.dev/docs/usage/schema) with
+Drizzle, Prisma, or Kysely. The example below uses an existing Drizzle
+connection to PostgreSQL. With SQLite, use `provider: "sqlite"` and enable
+foreign keys on every connection.
 
-The current schema is `1.1.0`. Keep the four `dimah_agent_usage_*` tables
-and FumaDB's settings table together. Enable foreign keys on every SQLite
-connection.
+## Give each user 10,000 credits per month
 
-## Set a monthly limit
+Create `lib/credits.ts`. Each request reserves 200 credits from the user's
+budget. The month in the budget ID changes on the first day of each UTC
+month, so a new month starts with a fresh allowance.
 
 ```ts
-import { dimahAgent } from "@dimah-agent/server";
 import { AgentUsage, usage } from "@dimah-agent/usage";
 import { drizzleAdapter } from "@dimah-agent/usage/adapters/drizzle";
+import { db } from "./db";
 
 const client = AgentUsage.client(
   drizzleAdapter({ db, provider: "postgresql" }),
 );
 
-function monthBudget(userId: string) {
+export function monthBudget(userId: string) {
   const month = new Date().toISOString().slice(0, 7);
   return `month:${month}:${userId}`;
 }
 
-export const agents = dimahAgent({
-  resolveSubject,
-  agents: { support: { model } },
-  plugins: [
-    usage({
-      client,
-      quote: ({ subject }) => ({
-        hold: 200,
-        pricingVersion: "support-v1",
-        budgets: [{ id: monthBudget(subject.id), limit: 10000 }],
-      }),
-      toCredits: ({ usage }) =>
-        (usage.inputTokens ?? 0) + 4 * (usage.outputTokens ?? 0),
-      canReadBudget: ({ subject, id }) => id === monthBudget(subject.id),
-    }),
-  ],
+export const credits = usage({
+  client,
+  quote: ({ subject }) => ({
+    hold: 200,
+    budgets: [{ id: monthBudget(subject.id), limit: 10000 }],
+  }),
+  toCredits: ({ usage }) =>
+    (usage.inputTokens ?? 0) + 4 * (usage.outputTokens ?? 0),
+  canReadBudget: ({ subject, id }) => id === monthBudget(subject.id),
 });
 ```
 
-Pass your Drizzle instance, session lookup, and model. This example starts a
-new budget each UTC month. If any budget cannot cover the full hold, the
-server rejects the turn before calling the provider.
-
-## Calculate the final charge
-
-A turn with 60 input tokens and 20 output tokens costs 140 credits at the
-example rates. The plugin replaces the 200-credit hold with 140 and returns
-60 to the available balance. If the turn costs more than the hold, it records
-the full charge even when that takes the budget past its limit.
-
-For [multi-model pricing](https://agent.dimah.dev/docs/usage/quote),
-`toCredits` receives ordered `steps` with the provider, model ID and usage
-of each completed step. The top-level `usage` remains the turn total.
-
-When a successful turn reports neither input nor output tokens, the
-plugin settles at the quoted hold by default. Set
-`unreportedUsage: "toCredits"` to price that case yourself. An explicit
-zero counts as a report. An interrupted turn with no counts stays liable
-until cleanup.
-
-## Storage and IDs
-
-Use stable, nonblank IDs of at most 255 UTF-16 code units, including any
-tenant and period prefixes. Pass exactly one store to `usage()`. Use
-`client` for a database or `ledger: createMemoryLedger()` for tests.
-Import `createMemoryLedger` from `@dimah-agent/usage/testing`.
-
-## Read balances and clean up holds
-
-`agents.usage.budget({ id })` reads a balance in server code. The optional
-`GET /api/agent/usage/budget?id=…` route checks `canReadBudget`.
-
-Schedule `agents.usage.releaseExpired()` to refund expired pending holds and
-keep the full amount for expired liable holds. See [holds and retries](https://agent.dimah.dev/docs/usage/holds).
-
-## Recover a failed charge
-
-Use [`onSettlementFailure`](https://agent.dimah.dev/docs/usage/holds#recover-a-failed-settlement) to persist a failed charge in your app. A trusted
-worker can call `agents.usage.recoverSettlement` with that attempt's ID,
-credits and token counts. A second recovery leaves the charge unchanged.
-Cleanup decisions are final.
-
-## Inspect usage on the server
+Add `credits` to the same server instance that handles chat and jobs.
+This is the [quickstart](https://agent.dimah.dev/docs/quickstart#define-the-agent)
+with the plugin enabled.
 
 ```ts
-const hold = await agents.usage.getHold({ id: attemptId });
-const page = await agents.usage.listHolds({ budgetId, status: "liable" });
-const summary = await agents.usage.summary({ budgetId, from, to });
+// lib/agents.ts
+import { openai } from "@ai-sdk/openai";
+import { dimahAgent } from "@dimah-agent/server";
+import { auth } from "@/lib/auth";
+import { credits } from "./credits";
+
+export const agents = dimahAgent({
+  async resolveSubject({ request }) {
+    const session = await auth.api.getSession({ headers: request.headers });
+    return session ? { id: session.user.id } : null;
+  },
+  agents: {
+    support: {
+      model: openai("gpt-4.1-mini"),
+      instructions: "Help with support tickets. Keep replies brief.",
+    },
+  },
+  plugins: [credits],
+});
 ```
 
-These server methods skip `canReadBudget`. Check access before sharing data.
-[`pruneHistory`](https://agent.dimah.dev/docs/usage/history) removes closed
-attempt details on request and keeps settled replay keys and balances intact.
+If the database is unavailable, the server stops the request
+with `STORE_UNAVAILABLE`. If a budget has too few credits, the server
+returns `QUOTA_EXCEEDED`.
+
+## Check the first charge
+
+In this example, `toCredits` charges one credit per input token and four
+per output token. A reply with 60 input tokens and 20 output tokens costs
+`60 + 4 × 20 = 140` credits.
+
+| Stage                            | Credits in use | Credits available |
+| -------------------------------- | -------------: | ----------------: |
+| Start of the month               |              0 |            10,000 |
+| While the reply streams          |            200 |             9,800 |
+| After the provider reports usage |            140 |             9,860 |
+
+**The hold is an estimate.** If the reply costs 250 credits, the plugin
+records all 250, even if the charge exceeds the budget. A successful turn
+with no reported token counts costs the full hold by default. See
+[pricing](https://agent.dimah.dev/docs/usage/quote) for missing counts
+and turns that use more than one model.
+
+Read the balance on the server after checking the caller's access.
+
+```ts
+import { agents } from "@/lib/agents";
+import { monthBudget } from "@/lib/credits";
+
+const balance = await agents.usage.budget({ id: monthBudget(userId) });
+```
+
+The optional [HTTP endpoint](https://agent.dimah.dev/docs/usage/budgets#read-over-http)
+uses `canReadBudget`. In this example, users can only read their own
+current month's balance. Server methods skip that check.
+
+## Schedule cleanup
+
+Run `agents.usage.releaseExpired()` from a recurring server job. If a
+worker stops during setup, cleanup refunds the expired reservation.
+Once a model or tool may have run, cleanup keeps the full amount of an
+expired hold. [Choose timeouts](https://agent.dimah.dev/docs/usage/budgets#clean-up-expired-holds)
+that leave enough time to finish and record the charge.
+
+## Handle retries and failed writes
+
+- [Retry the same operation](https://agent.dimah.dev/docs/usage/holds) with the original operation ID or job key. Save the generated text in your app so you can return it when you receive `TURN_SETTLED`.
+- [Find an attempt](https://agent.dimah.dev/docs/usage/history#find-an-attempt) by its `attemptId` to see the reservation, status, and final charge.
+- [Recover a failed settlement](https://agent.dimah.dev/docs/usage/holds#recover-a-failed-settlement) by saving the details from `onSettlementFailure` and calling `agents.usage.recoverSettlement` before cleanup closes the hold.

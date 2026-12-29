@@ -19,6 +19,13 @@ pnpm test
 
 The [Next.js example](examples/with-nextjs) works with a mock model. CI also runs concurrent ledger tests against PostgreSQL 18. To include them locally, set `DIMAH_AGENT_TEST_POSTGRES_URL` to a disposable database where the test user can create schemas.
 
+## Check documentation links
+
+Start the docs with `pnpm --filter docs dev`. In another terminal, run
+`pnpm check-docs http://localhost:3000` with the URL printed by Next.js.
+This checks the Markdown index and full text against each page, then
+checks links to the guides from Markdown and all three READMEs.
+
 ## Pull requests
 
 Branch from `main`. Explain the problem and how you tested the change. Include a regression test for fixes. Follow the [changelog guide](docs/agents/changelog.md) for changes that ship to npm. Tegami generates the package versions, lock and changelogs.

@@ -1,7 +1,7 @@
 {
   "name": "dimah-agent-workspace",
   "private": true,
-  "description": "Workspace for dimah-agent. Not published. Packages are @dimah-agent/server and @dimah-agent/usage.",
+  "description": "TypeScript workspace for the dimah-agent server, usage plugin, documentation, and Next.js example.",
   "homepage": "https://github.com/dimah-kz/dimah-agent",
   "bugs": {
     "url": "https://github.com/dimah-kz/dimah-agent/issues"
@@ -15,6 +15,7 @@
   "type": "module",
   "scripts": {
     "build": "turbo run build",
+    "check-docs": "node ./scripts/check-docs.mts",
     "check-packages": "turbo run build --filter=@dimah-agent/server --filter=@dimah-agent/usage && node ./scripts/check-packages.mts",
     "check-types": "tsc --noEmit && turbo run check-types",
     "format": "prettier --write --cache .",

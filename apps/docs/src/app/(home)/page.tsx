@@ -40,7 +40,7 @@ const topics = [
     icon: ShieldCheck,
     title: "Tool permissions",
     href: "/docs/tools",
-    body: "Let anyone search code. Allow only maintainers to open issues.",
+    body: "Let customers look up their orders. Give only your support team the refund tool.",
   },
   {
     icon: Coins,
@@ -63,7 +63,7 @@ export const agents = dimahAgent({
     support: {
       model: openai("gpt-4.1-mini"),
       connect,
-      policy: () => ({ tools: ["search_code"] }),
+      policy: () => ({ tools: ["lookupOrder"] }),
     },
   },
 });`,
@@ -124,8 +124,9 @@ export default function HomePage() {
               <ChevronRight aria-hidden size={14} />
             </Link>
             <h1 id="hero-heading">
-              {heroTitle[0]} <br />
-              {heroTitle[1]}
+              {heroTitle.lead} <br />
+              <a href="https://ai-sdk.dev/">{heroTitle.sdk}</a>{" "}
+              {heroTitle.subject}
               <span>.</span>
             </h1>
             <p>

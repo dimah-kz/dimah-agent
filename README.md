@@ -5,10 +5,13 @@
 
 **Define an agent once. Run it in chat and background jobs.**
 
-dimah-agent is a TypeScript backend for named agents built on the
-[Vercel AI SDK](https://ai-sdk.dev/). A customer chats with `support`.
-When the ticket closes, a background job asks `support` for a summary.
-Both use the same model and tool permissions, defined on your server.
+dimah-agent is a TypeScript backend for the [Vercel AI SDK](https://ai-sdk.dev/).
+Use the same `support` agent to answer a customer in chat and summarize
+the ticket when it closes. Your server decides which model to use, who
+can run the agent, and which tools each person can access.
+
+With the optional [usage plugin](https://agent.dimah.dev/docs/usage),
+both requests count toward the same credit limit in your database.
 
 [Quickstart](https://agent.dimah.dev/docs/quickstart) · [Documentation](https://agent.dimah.dev/docs) · [Next.js example](examples/with-nextjs) · [Discussions](https://github.com/dimah-kz/dimah-agent/discussions)
 
@@ -20,20 +23,18 @@ Both use the same model and tool permissions, defined on your server.
 
 ## Install
 
-Use Node.js 24 or later. This example uses OpenAI and reads an existing
-[Better Auth](https://agent.dimah.dev/docs#if-you-know-better-auth) session.
-You can use your own AI SDK provider and sign-in flow.
+Use Node.js 24 or later. This example uses Next.js, OpenAI, and an existing
+[Better Auth session](https://www.better-auth.com/docs/concepts/session-management).
+You can keep your own AI SDK provider and sign-in flow.
 
 ```bash
-npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai
+npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai @ai-sdk/react
 ```
-
-To try it without a provider key, run the [local demo](https://agent.dimah.dev/docs/quickstart#try-the-local-demo).
 
 ## Define an agent
 
-Set `OPENAI_API_KEY` on the server. In `lib/agents.ts`, read the session
-and give your agent a name.
+Set `OPENAI_API_KEY` on the server. In `lib/agents.ts`, name the agent
+`support` and use `resolveSubject` to identify the signed-in user.
 
 ```ts
 import { openai } from "@ai-sdk/openai";
@@ -56,16 +57,19 @@ export const agents = dimahAgent({
 
 ## Stream a reply
 
-Mount the handler in `app/api/agent/[...path]/route.ts` and point the
-AI SDK's `DefaultChatTransport` at `/api/agent/support`. The
-[quickstart](https://agent.dimah.dev/docs/quickstart#send-a-message) includes
-the complete `useChat` page.
+Mount the [HTTP handler](https://agent.dimah.dev/docs/handler) in
+`app/api/agent/[...path]/route.ts`. This one route serves every agent you define.
 
 ```ts
 import { agents } from "@/lib/agents";
 
 export const POST = agents.handler;
 ```
+
+In your chat page, point `DefaultChatTransport` at `/api/agent/support`.
+The last part of the URL selects the agent. The
+[quickstart](https://agent.dimah.dev/docs/quickstart#send-a-message)
+shows the complete `useChat` form.
 
 ## Summarize the ticket
 
@@ -83,30 +87,28 @@ const { text } = await agents.api.generate({
 });
 ```
 
-The agent starts with no tools. To give customers and staff different
-permissions, load tools in [`connect`](https://agent.dimah.dev/docs/tools)
-and allow names in `policy`. The server enforces that list on every step.
+## Give the agent tools
+
+An agent starts with no tools. To let customers look up orders and staff
+issue refunds, load both tools in `connect` and choose which ones to allow
+in [`policy`](https://agent.dimah.dev/docs/tools). The server checks that
+list on every step. Each tool still checks access to the specific order.
 
 ## Packages
 
-Add the [usage plugin](https://agent.dimah.dev/docs/usage) when chat and
-jobs need a shared credit budget and duplicate request checks. Keep both
-packages on the same version.
+Start with the server. If you add the usage plugin, keep both packages on the same version.
 
-```bash
-npm i @dimah-agent/usage
-```
-
-| Package                                                                    | Use it to                                                                    |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| [`@dimah-agent/server`](https://www.npmjs.com/package/@dimah-agent/server) | Stream chat with `agents.handler` or run a job with `agents.api.generate`.   |
-| [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)   | Reserve credits in PostgreSQL or SQLite and settle charges from token usage. |
+| Package                                                                    | Use it to                                                                         |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| [`@dimah-agent/server`](https://www.npmjs.com/package/@dimah-agent/server) | Stream chat with `agents.handler` or run a job with `agents.api.generate`.        |
+| [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)   | Reserve credits in PostgreSQL or SQLite and prevent duplicate charges on retries. |
 
 ## For coding agents
 
 Use the [Markdown index](https://agent.dimah.dev/llms.txt) to find a page or
 read the [full documentation](https://agent.dimah.dev/llms-full.txt).
-Each page is available at its URL plus `.md`.
+Append `.md` to a page URL to read it as Markdown, for example
+[quickstart.md](https://agent.dimah.dev/docs/quickstart.md).
 
 ## Development
 

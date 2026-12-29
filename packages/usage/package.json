@@ -1,7 +1,7 @@
 {
   "name": "@dimah-agent/usage",
   "version": "0.1.0",
-  "description": "Credit limits for dimah-agent. Reserve credits in PostgreSQL or SQLite before a model call and settle charges from AI SDK token usage.",
+  "description": "Credit limits for dimah-agent. Reserve credits in PostgreSQL or SQLite and calculate charges from AI SDK token usage.",
   "keywords": [
     "ai-sdk",
     "vercel-ai-sdk",

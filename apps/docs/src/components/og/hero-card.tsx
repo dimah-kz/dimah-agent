@@ -23,8 +23,8 @@ export function HeroCard({
       }
       eyebrow={eyebrow}
       path={path}
-      title={heroTitle[0]}
-      titleTail={`${heroTitle[1]}.`}
+      title={heroTitle.lead}
+      titleTail={`${heroTitle.sdk} ${heroTitle.subject}.`}
       description={siteSlogan}
     />
   );

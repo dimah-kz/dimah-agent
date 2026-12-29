@@ -42,7 +42,7 @@ await runCli(
 node scripts/usage.mts generate latest -o db/usage.ts
 ```
 
-Include `db/usage.ts` in your Drizzle Kit schema. Generate, review, and
+Include `db/usage.ts` in your [Drizzle Kit](https://orm.drizzle.team/docs/kit-overview) schema. Generate, review, and
 apply the migration. When you initialize `db` in your app, include the
 generated `relations` as in the
 [SQLite example](https://github.com/dimah-kz/dimah-agent/blob/main/examples/with-nextjs/src/lib/db.ts).
@@ -79,7 +79,8 @@ node scripts/usage.mts generate latest -o usage.prisma
 ```
 
 Include the generated models in your Prisma schema and use database
-foreign keys. Run Prisma Migrate, regenerate Prisma Client, then pass
+foreign keys. Run [Prisma Migrate](https://www.prisma.io/docs/orm/prisma-migrate),
+regenerate Prisma Client, then pass
 your initialized `prisma` instance to the adapter.
 
 ```ts title="lib/usage-client.ts"

@@ -18,7 +18,7 @@ it applies to the next chat message and the next job.
   <Card
     title="Build a support chat"
     href="/docs/quickstart"
-    description="Connect a Next.js page to your agent or try the local demo without a provider key."
+    description="Use your existing sign-in flow and stream a reply to a Next.js page."
   />
   <Card
     title="Run a background job"
@@ -53,7 +53,7 @@ const { text } = await agents.api.generate({
 ```
 
 Both calls use the model and permissions in your [agent definition](/docs/agents).
-The Vercel AI SDK runs the model and tools. It streams the chat reply to
+The [Vercel AI SDK](https://ai-sdk.dev/) runs the model and tools. It streams the chat reply to
 `useChat` and returns the summary to your job. Your app decides where to
 save [the conversation](/docs/chat-history).
 

@@ -8,7 +8,7 @@ icon: Globe
 
 Mount `agents.handler` once for all your agents. It takes a web `Request`
 and returns a `Promise<Response>`. In the Next.js App Router, export it
-from a catch-all route.
+from a catch-all [route handler](https://nextjs.org/docs/app/getting-started/route-handlers).
 
 ```ts title="app/api/agent/[...path]/route.ts"
 import { agents } from "@/lib/agents";
@@ -42,7 +42,7 @@ The last URL segment selects the [agent](/docs/agents). See the
 
 ## Request
 
-`DefaultChatTransport` builds the request for you. If you're writing a
+[`DefaultChatTransport`](https://ai-sdk.dev/docs/ai-sdk-ui/transport) builds the request for you. If you're writing a
 custom client, include the credentials your session lookup expects and
 send JSON like this.
 

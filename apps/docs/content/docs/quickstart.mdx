@@ -2,38 +2,19 @@
 title: Quickstart
 metaTitle: Next.js quickstart with useChat and Better Auth
 description: Build a streaming support chat in Next.js with the AI SDK and your existing sign-in flow.
-keywords: [Next.js App Router, useChat, Better Auth, local demo]
+keywords: [Next.js App Router, useChat, Better Auth, streaming chat]
 icon: Zap
 ---
 
-Already have a Next.js app? [Add chat to your app](#add-chat-to-your-app).
-To see a working chat first, run the example below. It includes a test user,
-a local model, and a small SQLite database.
-
-## Try the local demo
-
-With Node.js 24+ and pnpm 12+, clone the repository and run the
-[Next.js example](https://github.com/dimah-kz/dimah-agent/tree/main/examples/with-nextjs).
-Leave `OPENAI_API_KEY` unset to use the local model.
-
-```bash
-git clone https://github.com/dimah-kz/dimah-agent.git
-cd dimah-agent
-pnpm install
-pnpm --filter @dimah-agent/server --filter @dimah-agent/usage build
-pnpm --filter @dimah-agent/example-with-nextjs dev
-```
-
-Open [localhost:3000](http://localhost:3000), sign in as **Arya**, and
-select **Send two overlapping turns**. One reply streams back. The other
-request returns `QUOTA_EXCEEDED`. Each request needs 80 of Arya's 100
-credits, so the [usage plugin](/docs/usage) can only reserve enough for one.
-
 ## Add chat to your app
 
-You need Node.js 24+, the Next.js App Router, and a way to read a signed-in
-user on the server. This example uses [Better Auth](https://www.better-auth.com/docs/concepts/session-management)
-and OpenAI. You can follow it without setting up a usage database.
+Start with a Next.js App Router project running on Node.js 24 or later.
+You'll add a `support` agent, expose it at `/api/agent/support`, and
+stream replies to a page at `/support`.
+
+This example reads an existing [Better Auth session](https://www.better-auth.com/docs/concepts/session-management)
+and uses the [OpenAI provider](https://ai-sdk.dev/providers/ai-sdk-providers/openai).
+You can use your own session lookup and model.
 
 ### Install [step]
 
@@ -42,8 +23,7 @@ npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai @ai-sdk/react
 ```
 
 Set `OPENAI_API_KEY` in `.env.local` and restart your dev server. Keep
-the key on the server. If you already have an AI SDK provider, use its
-model in the next step.
+the key on the server.
 
 ### Define the agent [step]
 
@@ -86,7 +66,8 @@ If you add another agent later, the same [handler](/docs/handler) serves it.
 
 ### Send a message [step]
 
-Create a client page. It only needs the URL and the AI SDK's `useChat` hook.
+On the client, pass the agent's URL to the AI SDK's
+[`useChat` hook](https://ai-sdk.dev/docs/reference/ai-sdk-ui/use-chat) through `DefaultChatTransport`.
 
 ```tsx title="app/support/page.tsx"
 "use client";

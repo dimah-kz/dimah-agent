@@ -29,6 +29,30 @@
   color: var(--signal);
 }
 
+.hero h1 a {
+  color: var(--signal-ink);
+  white-space: nowrap;
+}
+
+@media screen and (forced-colors: none) {
+  @supports (background-clip: text) {
+    .hero h1 a {
+      background: linear-gradient(110deg, var(--signal-ink), var(--signal));
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero h1 a::selection {
+      color: var(--signal-ink);
+    }
+  }
+}
+
+.hero h1 a:is(:hover, :focus-visible) {
+  text-decoration: underline var(--signal) 0.045em;
+  text-underline-offset: 0.1em;
+}
+
 .landing p {
   color: var(--muted-foreground);
   text-wrap: pretty;

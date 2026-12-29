@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "dimah-agent",
-  "description": "TypeScript backend for named agents built on the Vercel AI SDK. Share models and tool permissions across streaming chat and background jobs. The optional usage plugin reserves credits in PostgreSQL or SQLite.",
+  "description": "Run named Vercel AI SDK agents in streaming chat and background jobs. Configure models and tool permissions in TypeScript on the server. Add shared credit limits with the optional PostgreSQL or SQLite usage plugin.",
   "folders": ["apps/docs/content/docs", "packages"],
   "excludeFiles": ["CHANGELOG.md", "AGENTS.md"],
   "rules": [

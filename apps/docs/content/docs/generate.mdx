@@ -88,9 +88,9 @@ const result = await agents.api.generate({
 const { priority, summary } = result.output;
 ```
 
-The AI SDK validates the result. TypeScript infers `priority` as
-`"low" | "normal" | "high"`. You can also use `Output.array` or
-`Output.choice`. The result still includes `text`, `usage`, and `attemptId`.
+The AI SDK validates the result against the schema. TypeScript infers `priority` as
+`"low" | "normal" | "high"`. The SDK also supports [other output formats](https://ai-sdk.dev/docs/reference/ai-sdk-core/output),
+including `Output.array` and `Output.choice`. The result still includes `text`, `usage`, and `attemptId`.
 Only jobs accept `output`.
 
 If parsing fails or the tool loop ends without the requested output,

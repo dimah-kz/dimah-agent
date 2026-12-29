@@ -15,7 +15,7 @@ Only the rep should have access to the refund tool.
 
 Define `support` once with `dimahAgent()`. Its [tool policy](/docs/tools)
 decides which tools the model sees for each caller. The chat sends messages
-to `/api/agent/support` through `useChat`. When the conversation ends, a
+to `/api/agent/support` through [`useChat`](https://ai-sdk.dev/docs/reference/ai-sdk-ui/use-chat). When the conversation ends, a
 background job can call the same agent to summarize it for the team.
 
 ```ts
@@ -33,7 +33,7 @@ refund tool.
 
 [Better Auth inspired the server API](/docs#if-you-know-better-auth).
 You mount a handler for chat and call the same instance directly from a job.
-The AI SDK runs the model and tool loop. With the [usage plugin](/docs/usage),
+The [AI SDK](https://ai-sdk.dev/) runs the model and tool loop. With the [usage plugin](/docs/usage),
 both calls can count against the customer’s budget.
 
 Read [why I built dimah-agent](/docs#why-i-built-dimah-agent) or build the

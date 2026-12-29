@@ -16,12 +16,16 @@ export const blogContentRoute = "/llms.mdx/blog";
 export const rssRoute = "/rss.xml";
 
 export const siteTagline = "TypeScript backend for AI SDK agents";
-export const heroTitle = ["One backend for", "AI SDK agents"] as const;
+export const heroTitle = {
+  lead: "One backend for",
+  sdk: "AI SDK",
+  subject: "agents",
+} as const;
 export const siteSlogan =
   "Define an agent once. Run it in chat and background jobs.";
 export const siteTitle = `${appName} — ${siteTagline}`;
 export const siteDescription =
-  "Define named agents for the Vercel AI SDK in TypeScript. Enforce tool permissions in chat and background jobs, and add credit limits with the usage plugin.";
+  "Define a Vercel AI SDK agent in TypeScript and run it in streaming chat and background jobs. Set tool permissions on the server and add optional credit limits.";
 
 export const pageBrandKeywords = [appName, "Vercel AI SDK", "TypeScript"];
 export const siteKeywords = [

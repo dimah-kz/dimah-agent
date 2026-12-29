@@ -37,8 +37,8 @@ For remote tools, [open an MCP connection](/docs/mcp) in `connect`.
 ## Check the order inside the tool
 
 A customer who can call `lookupOrder` still needs permission to see the
-specific order. Take the user ID from the trusted subject. Let the model
-supply only the order number.
+specific order. Take the user ID from the trusted subject. In the [tool's input schema](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling),
+ask the model for just the order number.
 
 ```ts title="lib/orders.ts"
 import { tool } from "ai";
