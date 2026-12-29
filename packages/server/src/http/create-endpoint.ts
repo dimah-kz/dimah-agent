@@ -4,7 +4,6 @@ import {
   type InferParam,
   type StandardSchemaV1,
 } from "better-call";
-import type { InferRouteParams } from "rou3";
 import { agentError } from "../error";
 import type { AgentSubject, PluginEndpointContext } from "../plugin/types";
 
@@ -22,14 +21,31 @@ export interface AgentEndpointContext {
   }) => Promise<AgentSubject | null> | AgentSubject | null;
 }
 
+// better-auth/better-call#267: 1.4.9 treats a named repeat as a separate
+// wildcard and keeps modifiers in parameter keys. Only adjust types here.
+type InferencePath<Path extends string> =
+  Path extends `${infer Segment}/${infer Rest}`
+    ? `${InferencePath<Segment>}/${InferencePath<Rest>}`
+    : Path extends `:${infer Name}(${string})${infer Suffix}`
+      ? InferencePath<`:${Name}${Suffix}`>
+      : Path extends `:${infer Name}*`
+        ? `:${Name}?`
+        : Path;
+
+type EndpointParams<
+  Path extends string,
+  Params = NonNullable<InferParam<InferencePath<Path>>>,
+> = {
+  [
+    Key in keyof Params as Key extends `${infer Name}${"?" | "+"}` ? Name : Key
+  ]: Key extends `${string}?` ? Params[Key] | undefined : Params[Key];
+};
+
 type ValidatedContext<
   Path extends string,
   Options extends AgentEndpointOptions,
 > = Omit<PluginEndpointContext, "query" | "body" | "params"> & {
-  // better-auth/better-call#267: 1.4.9 includes modifiers in parameter names.
-  params: Path extends `${string}:${string}${"?" | "+" | "*" | "("}${string}`
-    ? InferRouteParams<Path>
-    : NonNullable<InferParam<Path>>;
+  params: EndpointParams<Path>;
   query: Options extends { query: infer Schema extends StandardSchemaV1 }
     ? StandardSchemaV1.InferOutput<Schema>
     : Record<string, unknown>;

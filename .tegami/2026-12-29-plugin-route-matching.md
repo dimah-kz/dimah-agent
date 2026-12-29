@@ -5,7 +5,7 @@ packages:
 
 ### Plugin routes match the methods in Allow
 
-The server uses better-call to select endpoints and check allowed HTTP methods. `createAgentEndpoint` infers the handler's `params` from the route pattern.
+The server checks allowed methods using the same route patterns as better-call. `createAgentEndpoint` infers the handler's `params` from the route pattern.
 
 #### Breaking changes
 

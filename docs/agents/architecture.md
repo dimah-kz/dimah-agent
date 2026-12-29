@@ -222,5 +222,5 @@ Build in this order. Do not start a later row while the row above does not work.
 ### HTTP route matching for 0.1.0
 
 - Delegate HTTP dispatch, query and body parsing, validation, context and responses to better-call. Keep the byte cap before body parsing and the chat body's `disableBody` setting.
-- Use the same better-call routing rules for `Allow`. Until [better-call#266](https://github.com/better-auth/better-call/issues/266) provides method lookup, use body-free endpoints without app callbacks to distinguish 405 from 404.
-- Use rou3 directly only to check plugin POST overlap with `/:agent` at registration and infer modified path parameters affected by [better-call#267](https://github.com/better-auth/better-call/issues/267). Never use a second path grammar to dispatch requests.
+- Keep rou3 on the same compatible line as better-call. Use it for plugin POST overlap checks and method lookup until [better-call#266](https://github.com/better-auth/better-call/issues/266) provides that API. The lookup must never execute handlers or read the request body.
+- Derive parameter types from better-call's `InferParam`. Normalize named modifiers for inference only until [better-call#267](https://github.com/better-auth/better-call/issues/267) is resolved. Leave registered patterns intact.

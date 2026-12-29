@@ -122,8 +122,8 @@ parameter names from the path. The router keeps percent-encoded values intact.
 | `/files/:id?`   | Zero or one segment                | `params.id` can be undefined   |
 | `/files/*`      | Zero or one segment                | `params["0"]` can be undefined |
 
-The server uses the better-call router for dispatch and for the `Allow`
-header. With better-call 1.4.9, a trailing `*` matches at most one segment.
+The `Allow` header follows the same matching rules as the better-call router.
+With better-call 1.4.9, a trailing `*` matches at most one segment.
 Use `:path+` for a nested path such as `dir/report`. Keep the trailing slash
 consistent with the registered path.
 

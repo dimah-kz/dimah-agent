@@ -138,7 +138,7 @@ describe("public HTTP errors", () => {
     expect(endpoint).not.toHaveBeenCalled();
   });
 
-  it("keeps the native bare wildcard and Allow in sync without dispatching a probe to the app", async () => {
+  it("keeps bare wildcard matches and Allow in sync without running app code", async () => {
     const resolveSubject = vi.fn(() => ({ id: "arya" }));
     const validate = vi.fn((value: string) => value);
     const read = createAgentEndpoint(
@@ -180,6 +180,36 @@ describe("public HTTP errors", () => {
     expect(await found.json()).toEqual({ id: "one" });
     expect(resolveSubject).toHaveBeenCalledTimes(1);
     expect(validate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the inferred names and values for repeated and constrained parameters", async () => {
+    const read = createAgentEndpoint(
+      "/notes/:id(\\d+)/:rest*",
+      { method: "GET" },
+      ({ params }) => {
+        expectTypeOf(params).toEqualTypeOf<{
+          id: string;
+          rest: string | undefined;
+        }>();
+        return params;
+      },
+    );
+    const agents = dimahAgent({
+      resolveSubject: () => ({ id: "user" }),
+      agents: {},
+      plugins: [{ id: "notes", endpoints: { read } }],
+    });
+    const send = (path: string, method = "GET") =>
+      agents.handler(
+        new Request("https://app.test/api/agent/notes/" + path, { method }),
+      );
+    expect(await (await send("42")).json()).toEqual({ id: "42" });
+    expect(await (await send("42/a/b")).json()).toEqual({
+      id: "42",
+      rest: "a/b",
+    });
+    expect((await send("42/a/b", "DELETE")).headers.get("Allow")).toBe("GET");
+    expect((await send("abc/a/b", "DELETE")).status).toBe(404);
   });
 
   it("preserves an endpoint's own empty 404 when another method also matches", async () => {
@@ -323,7 +353,37 @@ describe("public HTTP errors", () => {
     },
   );
 
-  it.each(["/notes/:id?", "/notes/**", "/notes/:rest*"])(
+  it("allows a constrained POST when better-call requires a separate path segment", async () => {
+    const save = createAgentEndpoint(
+      "/notes/:id(.*)",
+      { method: "POST" },
+      ({ params }) => {
+        expectTypeOf(params).toEqualTypeOf<{ id: string }>();
+        return params;
+      },
+    );
+    const agents = dimahAgent({
+      resolveSubject: () => ({ id: "user" }),
+      agents: { notes: { model: "test/model" } },
+      plugins: [{ id: "notes", endpoints: { save } }],
+    });
+    const send = (path: string) =>
+      agents.handler(
+        new Request("https://app.test/api/agent/notes" + path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        }),
+      );
+    expect(await (await send("/a")).json()).toEqual({ id: "a" });
+    expect((await send("/a/b")).status).toBe(404);
+    // The namespace root still reaches chat validation.
+    expect(await (await send("")).json()).toMatchObject({
+      code: "INVALID_BODY",
+    });
+  });
+
+  it.each(["/notes/:id?", "/notes/*", "/notes/**", "/notes/:rest*"])(
     "rejects a plugin POST that could also match the turn route through %s",
     (path) => {
       const save = createAgentEndpoint(path, { method: "POST" }, () => ({}));
