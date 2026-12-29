@@ -1,6 +1,6 @@
 ---
 title: Introducing dimah-agent
-description: Use one server definition for a support chat and the jobs that run after it.
+description: Use one AI SDK agent for a support chat and a background job that summarizes the conversation.
 date: 2026-12-23
 tags: [Announcement]
 authors: [dimah]
@@ -10,7 +10,7 @@ A customer asks a question in chat. After the conversation ends, a job
 writes a summary for the support team. Both calls need the same model,
 the same permissions, and the same credit limit.
 
-Define `support` once with `dimahAgent()`. The chat sends messages to
+Define `support` once with `dimahAgent()` in TypeScript. The chat sends messages to
 `/api/agent/support` through `useChat`. The job calls the same agent directly.
 
 ```ts
@@ -22,6 +22,8 @@ const { text } = await agents.api.generate({
 });
 ```
 
+The [server API takes inspiration from Better Auth](/docs#if-you-know-better-auth).
+You mount a handler for chat and call the same instance directly from a job.
 The AI SDK runs the model and tool loop. Your app supplies the session,
 tool permissions, and prices. With the [usage plugin](/docs/usage), both
 calls count against the customer's budget.

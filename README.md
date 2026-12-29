@@ -1,10 +1,18 @@
 # <img src="apps/docs/src/app/icon.svg" width="32" height="32" alt="" align="middle"> dimah-agent
 
-The server backend for named agents. A chat sends messages to `/api/agent/support`.
-Your server chooses the model, filters tools for the caller, and decides whether
-the turn starts. The AI SDK handles generation and streaming.
-
+[![npm](https://img.shields.io/npm/v/@dimah-agent/server.svg)](https://www.npmjs.com/package/@dimah-agent/server)
 [![CI](https://github.com/dimah-kz/dimah-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dimah-kz/dimah-agent/actions/workflows/ci.yml)
+
+**Define an agent once. Run it in chat and background jobs.**
+
+dimah-agent is a TypeScript backend for named agents built on the
+[Vercel AI SDK](https://ai-sdk.dev/). Use the same `support` agent to stream
+a reply and summarize the ticket later. Your server chooses the model and
+checks which tools each caller can use. The AI SDK runs the turn.
+
+The [server API takes inspiration from Better Auth](https://agent.dimah.dev/docs#if-you-know-better-auth).
+One instance exposes `handler` for HTTP and `api` for server calls. Add plugins
+to that instance and keep your existing auth.
 
 [Quickstart](https://agent.dimah.dev/docs/quickstart) · [Documentation](https://agent.dimah.dev/docs) · [Next.js example](examples/with-nextjs) · [Discussions](https://github.com/dimah-kz/dimah-agent/discussions)
 

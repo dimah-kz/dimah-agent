@@ -3,13 +3,13 @@ import type { BlogAuthor } from "./blog";
 import {
   appName,
   blogRoute,
+  docsRoute,
   githubRepoUrl,
   npmPackageUrls,
   packageVersion,
   siteDescription,
   siteKeywords,
-  siteTagline,
-  xProfileUrl,
+  siteSlogan,
 } from "./shared";
 
 /*
@@ -31,6 +31,7 @@ export interface Crumb {
 
 const organizationId = (origin: string) => `${origin}/#organization`;
 const websiteId = (origin: string) => `${origin}/#website`;
+const softwareId = (origin: string) => `${origin}/#software`;
 const blogId = (origin: string) => `${origin}${blogRoute}#blog`;
 
 /**
@@ -92,6 +93,7 @@ export function docsPageJsonLd(input: {
   url: string;
   title: string;
   description?: string;
+  keywords?: string[];
   image: string;
   /** The sidebar tab, like "Server". */
   section: string;
@@ -109,16 +111,21 @@ export function docsPageJsonLd(input: {
         "@id": `${pageUrl}#article`,
         headline: input.title,
         description: input.description,
+        keywords: input.keywords,
+        about: { "@id": softwareId(origin) },
         url: pageUrl,
-        mainEntityOfPage: pageUrl,
+        mainEntityOfPage: {
+          "@type": "WebPage",
+          "@id": pageUrl,
+          breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+        },
         image: absolute(origin, input.image),
         inLanguage: "en",
         articleSection: input.section,
         dateModified: input.dateModified?.toISOString(),
         isPartOf: { "@id": websiteId(origin) },
         author: { "@id": organizationId(origin) },
-        publisher: organization(origin),
-        breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+        publisher: { "@id": organizationId(origin) },
       },
       breadcrumbList(origin, input.crumbs),
     ],
@@ -150,16 +157,19 @@ export function blogPostJsonLd(input: {
         headline: input.title,
         description: input.description,
         url: pageUrl,
-        mainEntityOfPage: pageUrl,
+        mainEntityOfPage: {
+          "@type": "WebPage",
+          "@id": pageUrl,
+          breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
+        },
         image: absolute(origin, input.image),
         inLanguage: "en",
         datePublished: published,
         dateModified: input.dateModified?.toISOString() ?? published,
         author: input.authors.map(person),
-        publisher: organization(origin),
+        publisher: { "@id": organizationId(origin) },
         keywords: input.tags.length > 0 ? input.tags.join(", ") : undefined,
         isPartOf: { "@id": blogId(origin) },
-        breadcrumb: { "@id": `${pageUrl}#breadcrumb` },
       },
       breadcrumbList(origin, [
         { name: "Blog", url: blogRoute },
@@ -207,7 +217,7 @@ export function blogJsonLd(input: {
 /** The site: who publishes it, the site itself, and the software it documents. */
 export function siteJsonLd(origin: string) {
   const repo = githubRepoUrl();
-  const sameAs = [repo, xProfileUrl, ...npmPackageUrls];
+  const software = { "@id": softwareId(origin) };
   const author = {
     "@type": "Person",
     name: siteAuthor.name,
@@ -221,8 +231,8 @@ export function siteJsonLd(origin: string) {
     "@graph": [
       {
         ...organization(origin),
-        slogan: siteTagline,
-        sameAs,
+        slogan: siteSlogan,
+        sameAs: [repo],
       },
       {
         "@type": "WebSite",
@@ -231,21 +241,30 @@ export function siteJsonLd(origin: string) {
         url: origin,
         description: siteDescription,
         inLanguage: "en",
+        about: software,
         keywords: siteKeywords.join(", "),
         publisher,
       },
       {
         "@type": "SoftwareApplication",
+        ...software,
         name: appName,
         description: siteDescription,
         url: origin,
         applicationCategory: "DeveloperApplication",
-        applicationSubCategory: "AI / Developer Tools",
-        operatingSystem: "Web",
+        applicationSubCategory: "AI agent backend",
+        operatingSystem: "Cross-platform",
+        softwareRequirements: "Node.js 24 or later and the Vercel AI SDK",
+        softwareHelp: {
+          "@id": `${origin}${docsRoute}`,
+          "@type": "WebPage",
+          url: `${origin}${docsRoute}`,
+        },
         softwareVersion: packageVersion,
         license: "https://opensource.org/licenses/MIT",
         isAccessibleForFree: true,
         downloadUrl: npmPackageUrls[0],
+        sameAs: npmPackageUrls,
         keywords: siteKeywords.join(", "),
         author,
         publisher,
@@ -255,28 +274,27 @@ export function siteJsonLd(origin: string) {
           priceCurrency: "USD",
         },
         featureList: [
-          "Named agents: the browser sends a name, the server owns the model",
-          "Tool allow-list enforced on every step, including prepareStep",
-          "MCP connect per subject, without storing a raw token",
-          "HTTP handler and in-process api.generate on one begin path",
-          "Usage plugin: atomic credit hold, then settle from provider usage",
-          "Drizzle, Prisma, and Kysely adapters on the app database",
-          "Stable error codes for quota, replay, and a missing subject",
+          "Named agents for streaming chat and background jobs",
+          "Per-user tool permissions enforced at every model step",
+          "MCP connections with the caller’s credentials",
+          "Optional credit reservations and settlement from token usage",
+          "PostgreSQL and SQLite support through Drizzle, Prisma and Kysely",
         ],
       },
       {
         "@type": "SoftwareSourceCode",
+        "@id": `${origin}/#source`,
+        targetProduct: software,
         name: appName,
         description: siteDescription,
         url: origin,
         codeRepository: repo,
         programmingLanguage: "TypeScript",
-        runtimePlatform: "Node.js",
+        runtimePlatform: "Node.js 24+",
         license: "https://opensource.org/licenses/MIT",
         isAccessibleForFree: true,
         author,
         publisher,
-        sameAs,
       },
     ],
   };

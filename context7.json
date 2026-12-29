@@ -1,15 +1,16 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "dimah-agent",
-  "description": "The server backend for named agents. The browser sends an agent name. The server owns the model, the tools, and whether the turn starts. Credit holds live in the usage plugin.",
+  "description": "TypeScript backend for named agents built on the Vercel AI SDK. Share models and tool permissions across streaming chat and background jobs. The optional usage plugin reserves credits in PostgreSQL or SQLite.",
   "folders": ["apps/docs/content/docs", "packages"],
   "excludeFiles": ["CHANGELOG.md", "AGENTS.md"],
   "rules": [
     "Keep @dimah-agent/server and @dimah-agent/usage on the same version.",
     "Never put provider keys in client code. The browser sends an agent name.",
-    "resolveSubject reads the session. A missing subject is SUBJECT_REQUIRED.",
+    "For HTTP, resolveSubject reads the app's session. Better Auth is optional. For agents.api.generate, pass a trusted subject directly.",
     "policy returns the tool allow-list. The server filters tools on every step.",
-    "A plugin must not start the model. handler and api.generate share one begin path.",
+    "agents.handler and agents.api.generate share the same checks before the AI SDK runs the turn. Plugins must not start the model.",
+    "With usage(), the app sets limits in quote and converts token usage in toCredits. The plugin reserves credits and settles the charge.",
     "With usage(), a storage failure denies the turn. It never allows one."
   ]
 }

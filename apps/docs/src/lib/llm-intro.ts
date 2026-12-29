@@ -2,6 +2,7 @@ import {
   docsRoute,
   githubRepoUrl,
   npmPackageUrls,
+  siteDescription,
   xProfileUrl,
 } from "./shared";
 import { getSiteUrl } from "./site-url";
@@ -22,6 +23,7 @@ export const LLM_PAGE_PRIORITY = [
   "/docs/usage/quote",
   "/docs/usage/holds",
   "/docs/usage/budgets",
+  "/docs/usage/history",
 ] as const;
 
 export const llmMarkdownHeaders = {
@@ -64,11 +66,13 @@ export function toMarkdownTwinUrls(markdown: string, origin: string) {
 export function llmDecisionSheet(): string {
   return `# dimah-agent
 
-> The server backend for named agents. The AI SDK runs the model and tool loop.
+> ${siteDescription}
+
+The AI SDK runs the model and tool loop. dimah-agent checks access before calling the model. Its server API follows the Better Auth pattern of one instance, an HTTP handler, an in-process API and plugins. Use your app's authentication library.
 
 Use Node.js 24+ with \`@dimah-agent/server\` and \`ai@^7.1.15\`. Install \`@dimah-agent/usage\` at the same version as the server for credit accounting.
 
-- Create one \`dimahAgent()\` instance. Keep the provider key, model, tools, and session lookup on the server.
+- Create one \`dimahAgent()\` instance. Resolve the session in \`resolveSubject\` and check agent access in \`authorize\`. Keep provider keys on the server.
 - Point \`DefaultChatTransport\` at \`/api/agent/:agent\` for \`useChat\`. Mount \`agents.handler\` on the server.
 - Call \`agents.api.generate\` from jobs with a trusted subject and a stable idempotency key.
 - Load tools in \`connect\` and allow names in \`policy\`. Each step respects the allow-list, which defaults to empty.

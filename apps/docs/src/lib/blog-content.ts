@@ -5,7 +5,8 @@ import { blogAuthors, blogSource } from "@/lib/source";
 import { appName, blogImageRoute, blogRoute, rssRoute } from "@/lib/shared";
 import { getSiteUrl } from "@/lib/site-url";
 
-export const blogDescription = "Design notes and examples from dimah-agent.";
+export const blogDescription =
+  "How dimah-agent handles tool permissions, background jobs and credit limits for AI SDK agents.";
 
 /** `alternates.types` entry that points feed readers at the RSS feed. */
 export const blogFeed = {
@@ -91,11 +92,12 @@ export async function getBlogLLMText(page: BlogPage) {
     .join("\n\n");
 }
 
-export const blogTagsDescription = "Notes by topic.";
+export const blogTagsDescription =
+  "Browse dimah-agent examples and design notes by topic.";
 
-/** Description of a tag page, like "2 posts tagged Guide." */
+/** Description shared by the tag page and its social card. */
 export function tagDescription(name: string, count: number) {
-  return `${count} ${count === 1 ? "post" : "posts"} tagged ${name}.`;
+  return `${count} ${count === 1 ? "post" : "posts"} tagged “${name}” on the dimah-agent blog.`;
 }
 
 export function getBlogPageImage(page: { slugs: string[] }) {

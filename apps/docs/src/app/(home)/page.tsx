@@ -1,7 +1,9 @@
+import { SiBetterauth } from "@icons-pack/react-simple-icons";
 import {
   ArrowRight,
   ArrowUpRight,
   Box,
+  ChevronRight,
   ShieldCheck,
   Coins,
 } from "lucide-react";
@@ -9,14 +11,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CachedCode } from "@/components/home/cached-code";
 import { CodeTabs } from "@/components/home/code-tabs";
-import { InstallCommand } from "@/components/home/install-command";
 import { ServerArt } from "@/components/home/server-art";
 import { Logo } from "@/components/logo";
 import { siteAuthor } from "@/lib/author";
-import { appName, exampleUrl, githubRepoUrl, gitConfig } from "@/lib/shared";
+import {
+  appName,
+  exampleUrl,
+  githubRepoUrl,
+  gitConfig,
+  heroTitle,
+  siteKeywords,
+} from "@/lib/shared";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/" },
+  keywords: siteKeywords,
 };
 
 const topics = [
@@ -24,19 +33,19 @@ const topics = [
     icon: Box,
     title: "Named agents",
     href: "/docs/agents",
-    body: "Give each agent its own model and instructions behind a single route.",
+    body: "Change an agent’s model or instructions without updating the chat client.",
   },
   {
     icon: ShieldCheck,
     title: "Tool permissions",
     href: "/docs/tools",
-    body: "Choose which tools each user can access at every step.",
+    body: "Let anyone search code. Allow only maintainers to open issues.",
   },
   {
     icon: Coins,
     title: "Credit holds",
     href: "/docs/usage",
-    body: "Add the usage plugin to reserve credits and settle the actual cost.",
+    body: "Reserve credits before the model runs so two requests can’t spend the same balance.",
   },
 ];
 
@@ -84,11 +93,13 @@ export function useSupportChat() {
     label: "job.ts",
     code: `import { agents } from "@/lib/agents";
 
-export async function summarize(userId: string, jobId: string) {
+export async function summarize(
+  userId: string, jobId: string, transcript: string,
+) {
   const { text } = await agents.api.generate({
     agent: "support",
     subject: { id: userId },
-    prompt: "Summarize how the search tool works.",
+    prompt: "Summarize this ticket:\\n" + transcript,
     idempotencyKey: jobId,
   });
 
@@ -101,23 +112,28 @@ export default function HomePage() {
   return (
     <>
       <div className="landing">
-        <section className="hero">
+        <section className="hero" aria-labelledby="hero-heading">
           <div className="hero-copy">
-            <h1>
-              The server your
-              <br />
-              AI SDK chat talks to<span>.</span>
+            <Link
+              href="/docs#if-you-know-better-auth"
+              className="architecture-link"
+            >
+              <SiBetterauth aria-hidden title="" size={16} />
+              The Better Auth architecture, for agents
+              <ChevronRight aria-hidden size={14} />
+            </Link>
+            <h1 id="hero-heading">
+              {heroTitle[0]} <br />
+              {heroTitle[1]}
+              <span>.</span>
             </h1>
             <p>
-              The browser sends an agent name. Your server chooses the model,
-              controls the tools, and decides whether the turn starts.
+              Define an agent once in TypeScript. Share its model and tool
+              permissions across streaming chat and background jobs.
             </p>
-            <div className="hero-actions">
-              <Link href="/docs/quickstart" className="start-link">
-                Get started <ArrowRight aria-hidden size={17} />
-              </Link>
-              <InstallCommand command="npm i @dimah-agent/server ai" />
-            </div>
+            <Link href="/docs/quickstart" className="start-link">
+              Get started <ArrowRight aria-hidden size={17} />
+            </Link>
           </div>
           <ServerArt />
         </section>
@@ -142,11 +158,22 @@ export default function HomePage() {
 
         <section className="example">
           <div>
-            <h2>One agent for chat and jobs.</h2>
+            <h2>From chat to a ticket summary.</h2>
             <p>
-              Stream a reply with <code>handler</code> or call{" "}
-              <code>api.generate</code> from a job. Both use the same tool
-              permissions and credit checks.
+              Stream a reply with{" "}
+              <Link href="/docs/handler">
+                <code>handler</code>
+              </Link>
+              . When the chat ends, call{" "}
+              <Link href="/docs/generate">
+                <code>api.generate</code>
+              </Link>{" "}
+              from a job. Both calls use the <code>support</code> agent and its
+              tool permissions.
+            </p>
+            <p>
+              Add the <Link href="/docs/usage">usage plugin</Link> to charge
+              both calls against the same budget in your database.
             </p>
             <a
               href={exampleUrl}

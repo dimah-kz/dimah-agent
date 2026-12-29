@@ -23,7 +23,7 @@ export const { GET } = createFromSource(source, {
     return {
       id: page.url,
       url: page.url,
-      title: page.data.title,
+      title: page.data.metaTitle ?? page.data.title,
       description: page.data.description,
       structuredData: { ...data, contents },
     };

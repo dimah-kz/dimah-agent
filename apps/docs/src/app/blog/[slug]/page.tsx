@@ -16,7 +16,7 @@ import { findPost, getPosts } from "@/lib/blog";
 import { blogFeed, getBlogPageImage, readingTime } from "@/lib/blog-content";
 import { blogAuthors, blogSource } from "@/lib/source";
 import { enterPart } from "@/lib/motion";
-import { appName, docsPageKeywords, shareImage } from "@/lib/shared";
+import { appName, pageBrandKeywords, shareImage } from "@/lib/shared";
 import { getSiteUrl } from "@/lib/site-url";
 import { blogPostJsonLd } from "@/lib/structured-data";
 import { isLaterDay } from "@/lib/date";
@@ -108,7 +108,7 @@ export async function generateMetadata(
       },
     },
     description: page.data.description,
-    keywords: ["blog", ...docsPageKeywords(page.data.title)],
+    keywords: [...pageBrandKeywords, ...(page.data.tags ?? [])],
     openGraph: {
       // `article:author` takes profile URLs.
       authors: post?.authors.flatMap((author) =>

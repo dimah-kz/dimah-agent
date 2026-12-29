@@ -15,35 +15,27 @@ export const blogImageRoute = "/og/blog";
 export const blogContentRoute = "/llms.mdx/blog";
 export const rssRoute = "/rss.xml";
 
-export const siteTagline = "The server backend for named agents";
+export const siteTagline = "TypeScript backend for AI SDK agents";
+export const heroTitle = ["One backend for", "AI SDK agents"] as const;
+export const siteSlogan =
+  "Define an agent once. Run it in chat and background jobs.";
 export const siteTitle = `${appName} — ${siteTagline}`;
 export const siteDescription =
-  "The browser sends an agent name. The server owns the model, the tools, and whether the turn starts.";
+  "Define named agents for the Vercel AI SDK in TypeScript. Enforce tool permissions in chat and background jobs, and add credit limits with the usage plugin.";
 
+export const pageBrandKeywords = [appName, "Vercel AI SDK", "TypeScript"];
 export const siteKeywords = [
-  "dimah-agent",
+  ...pageBrandKeywords,
   "named agents",
-  "ai sdk",
-  "agent backend",
-  "mcp",
+  "AI agent backend",
+  "tool permissions",
+  "MCP tools",
   "useChat",
-  "credit hold",
-  "tool allow-list",
-  "typescript",
+  "streaming chat",
+  "background jobs",
+  "usage-based billing",
+  "credit reservations",
 ];
-
-export const pageBrandKeywords = [
-  "dimah-agent",
-  "named agents",
-  "ai sdk",
-] as const;
-
-export function docsPageKeywords(title: string): string[] {
-  const extra = title.toLowerCase().trim();
-  const keywords: string[] = [...pageBrandKeywords];
-  if (extra && !keywords.includes(extra)) keywords.push(extra);
-  return keywords;
-}
 
 export const gitConfig = {
   user: "dimah-kz",

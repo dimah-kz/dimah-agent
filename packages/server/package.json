@@ -1,19 +1,21 @@
 {
   "name": "@dimah-agent/server",
   "version": "0.1.0",
-  "description": "Server backend for named agents: one instance, an HTTP handler, and in-process calls. The model, the tools, and whether a turn starts stay on the server.",
+  "description": "TypeScript backend for Vercel AI SDK agents. Share models and tool permissions across streaming chat and background jobs.",
   "keywords": [
-    "ai",
     "ai-sdk",
-    "agent",
-    "agents",
-    "llm",
+    "vercel-ai-sdk",
+    "ai-agents",
+    "typescript",
+    "tool-calling",
+    "authorization",
     "mcp",
     "streaming",
-    "typescript",
+    "usechat",
+    "background-jobs",
     "dimah-agent"
   ],
-  "homepage": "https://github.com/dimah-kz/dimah-agent",
+  "homepage": "https://agent.dimah.dev/docs",
   "bugs": {
     "url": "https://github.com/dimah-kz/dimah-agent/issues"
   },

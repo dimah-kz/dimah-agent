@@ -17,7 +17,7 @@ import { getSiteUrl } from "@/lib/site-url";
 import { blogJsonLd } from "@/lib/structured-data";
 import { JsonLd } from "@/components/json-ld";
 
-const blogTitle = "Blog";
+const blogTitle = "AI SDK examples and design notes";
 const image = shareImage(`${blogImageRoute}/image.png`, blogTitle);
 
 export const metadata: Metadata = {
@@ -68,7 +68,7 @@ export default async function Page() {
             "flex w-full items-center justify-between gap-4",
           )}
         >
-          <BlogTitle className="text-4xl sm:text-5xl">{blogTitle}</BlogTitle>
+          <BlogTitle className="text-4xl sm:text-5xl">Blog</BlogTitle>
           <BlogRssLink className="-me-3" />
         </div>
         <BlogDescription className={enterHeadline} style={enterDelay(80)}>

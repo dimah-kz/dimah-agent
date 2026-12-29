@@ -1,7 +1,8 @@
 # @dimah-agent/server
 
-The server backend for named agents. Use the same model and tool permissions
-for streaming chat and background jobs.
+A TypeScript backend for named agents built on the [Vercel AI SDK](https://ai-sdk.dev/).
+Define the model and tool permissions once. Stream chat with `agents.handler`
+and run the same agent in a background job with `agents.api.generate`.
 
 ```bash
 npm i @dimah-agent/server ai@^7.1.15 @ai-sdk/openai
@@ -29,8 +30,9 @@ export const agents = dimahAgent({
 });
 ```
 
-Use Node.js 24+ and set `OPENAI_API_KEY` on the server. Replace the session
-lookup with your app's auth. The server requires a caller and a known agent.
+Use Node.js 24+ and set `OPENAI_API_KEY` on the server. This example reads a
+[Better Auth session](https://agent.dimah.dev/docs/quickstart). You can use
+any session lookup that returns a caller with an `id` or `null`.
 To enable [tools](https://agent.dimah.dev/docs/tools), provide both
 `connect` and `policy`.
 

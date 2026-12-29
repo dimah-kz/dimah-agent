@@ -1,6 +1,6 @@
 import { OgCard } from "@/components/og/og-card";
 import { ServerArt } from "@/components/home/server-art";
-import { packageVersion } from "@/lib/shared";
+import { heroTitle, packageVersion, siteSlogan } from "@/lib/shared";
 
 export function HeroCard({
   eyebrow,
@@ -23,8 +23,9 @@ export function HeroCard({
       }
       eyebrow={eyebrow}
       path={path}
-      title="The server your"
-      titleTail="AI SDK chat talks to."
+      title={heroTitle[0]}
+      titleTail={`${heroTitle[1]}.`}
+      description={siteSlogan}
     />
   );
 }

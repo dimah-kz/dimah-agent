@@ -1,5 +1,6 @@
 import { metaSchema, pageSchema } from "fumadocs-core/source/schema";
 import { defineCollections, defineDocs } from "fumadocs-mdx/macro";
+import { z } from "zod";
 import { blogPageSchema } from "./blog";
 import { withLastModified } from "./content-dates";
 
@@ -22,7 +23,12 @@ export const blogPosts = defineCollections({
 export const docs = defineDocs({
   dir: "content/docs",
   docs: {
-    schema: withLastModified(pageSchema),
+    schema: withLastModified(
+      pageSchema.extend({
+        metaTitle: z.string().trim().min(1).optional(),
+        keywords: z.array(z.string().trim().min(1)).optional(),
+      }),
+    ),
   },
   meta: {
     schema: metaSchema,

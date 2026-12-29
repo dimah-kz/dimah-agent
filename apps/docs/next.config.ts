@@ -4,10 +4,11 @@ import { PRODUCTION_SITE_ORIGIN } from "./src/lib/site-url";
 
 const withMDX = createMDX();
 
-/** Hosts that should not be canonical. One 308 onto https://agent.dimah.dev. */
+/** Redirect public aliases to the canonical host. */
 const alternateHosts = [
   "www.agent.dimah.dev",
   "dimah-agent.vercel.app",
+  "dimah-agent-docs.vercel.app",
 ] as const;
 
 type PermanentRedirect = {
@@ -51,29 +52,29 @@ const nextConfig: NextConfig = {
       key: "Link",
       value: '</llms.txt>; rel="describedby"',
     };
-    const previewRobots =
+    const preview =
       process.env.VERCEL_ENV === "preview" &&
-      process.env.VERCEL_GIT_COMMIT_REF !== "main"
-        ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }]
-        : [];
+      process.env.VERCEL_GIT_COMMIT_REF !== "main";
     const corpusRobots = { key: "X-Robots-Tag", value: "noindex" };
 
     return [
-      { source: "/", headers: [describedBy, ...previewRobots] },
-      { source: "/docs", headers: [describedBy, ...previewRobots] },
-      { source: "/docs/:path*", headers: [describedBy, ...previewRobots] },
-      { source: "/blog", headers: [describedBy, ...previewRobots] },
-      { source: "/blog/:path*", headers: [describedBy, ...previewRobots] },
+      ...(preview
+        ? [
+            {
+              source: "/:path*",
+              headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+            },
+          ]
+        : []),
+      { source: "/", headers: [describedBy] },
+      { source: "/:section(docs|blog)", headers: [describedBy] },
+      // Markdown handlers supply their own Link with both canonical and describedby.
+      {
+        source: "/:section(docs|blog)/:path((?!.*\\.mdx?$).+)",
+        headers: [describedBy],
+      },
       { source: "/llms.txt", headers: [cors, corpusRobots] },
       { source: "/llms-full.txt", headers: [cors, corpusRobots] },
-      { source: "/docs.md", headers: [cors] },
-      { source: "/docs/:path*.md", headers: [cors] },
-      { source: "/blog.md", headers: [cors, describedBy] },
-      { source: "/blog/:path*.md", headers: [cors, describedBy] },
-      { source: "/llms.mdx/docs", headers: [cors] },
-      { source: "/llms.mdx/docs/:path*", headers: [cors] },
-      { source: "/llms.mdx/blog", headers: [cors, describedBy] },
-      { source: "/llms.mdx/blog/:path*", headers: [cors, describedBy] },
     ];
   },
   async rewrites() {

@@ -67,7 +67,7 @@ export async function generateMetadata(
   const result = getTagPosts(getPosts(blogSource.getPages()), tag);
   if (!result) notFound();
 
-  const title = result.tag.name;
+  const title = `${result.tag.name} posts`;
   const description = tagDescription(result.tag.name, result.posts.length);
   const image = shareImage(getBlogTagImage(result.tag.slug).url, title);
 

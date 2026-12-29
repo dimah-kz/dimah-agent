@@ -8,7 +8,7 @@ import { cn } from "cn";
 import {
   appName,
   siteDescription,
-  siteKeywords,
+  pageBrandKeywords,
   siteTitle,
 } from "@/lib/shared";
 import { siteJsonLd } from "@/lib/structured-data";
@@ -52,7 +52,7 @@ export const metadata: Metadata = {
   description: siteDescription,
   applicationName: appName,
   category: "technology",
-  keywords: [...siteKeywords],
+  keywords: pageBrandKeywords,
   authors: [{ name: siteAuthor.name, url: siteAuthor.url }],
   creator: "@dimahkzx",
   publisher: appName,

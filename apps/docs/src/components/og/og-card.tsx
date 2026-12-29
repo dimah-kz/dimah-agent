@@ -50,7 +50,7 @@ function heroTitleSize(...lines: string[]) {
 /**
  * The share card, in the site's light theme: white, a drafting grid that
  * fades out from the top corner, and Geist set like the site's headings.
- * Title and description stop at two lines each.
+ * Leave room for two title lines and up to three lines of description.
  */
 export function OgCard({
   eyebrow,
@@ -128,7 +128,7 @@ export function OgCard({
               style={{
                 color: colors.inkSoft,
                 fontSize: 28,
-                lineClamp: 2,
+                lineClamp: 3,
                 lineHeight: 1.45,
                 marginTop: 22,
                 maxWidth: 860,

@@ -1,15 +1,18 @@
 {
   "name": "@dimah-agent/usage",
   "version": "0.1.0",
-  "description": "Usage plugin for dimah-agent: reserve credits before a turn, settle from provider usage, on Drizzle, Prisma, or Kysely.",
+  "description": "Credit limits for dimah-agent. Reserve credits in PostgreSQL or SQLite before a model call and settle charges from AI SDK token usage.",
   "keywords": [
-    "ai",
     "ai-sdk",
-    "agent",
-    "usage",
+    "vercel-ai-sdk",
+    "ai-agents",
+    "token-usage",
+    "usage-based-billing",
     "credits",
     "quota",
-    "drizzle",
+    "postgresql",
+    "sqlite",
+    "drizzle-orm",
     "prisma",
     "kysely",
     "fumadb",
@@ -17,7 +20,7 @@
     "dimah-agent",
     "dimah-agent-plugin"
   ],
-  "homepage": "https://github.com/dimah-kz/dimah-agent",
+  "homepage": "https://agent.dimah.dev/docs/usage",
   "bugs": {
     "url": "https://github.com/dimah-kz/dimah-agent/issues"
   },

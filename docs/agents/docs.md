@@ -18,4 +18,6 @@ Order: Overview, Quickstart, The turn, then Server pages, then Usage.
 ## Frontmatter
 
 - `title`: short noun phrase.
+- `metaTitle`: optional descriptive title for search and sharing. Include the task or API and omit the site name.
 - `description`: one sentence, ends with a period.
+- `keywords`: optional list of specific terms covered by the page. The site adds the project name, Vercel AI SDK and TypeScript.

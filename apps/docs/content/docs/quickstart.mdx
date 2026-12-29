@@ -1,6 +1,8 @@
 ---
 title: Quickstart
-description: Connect a signed-in user to a streaming support agent in Next.js.
+metaTitle: Next.js quickstart with useChat and Better Auth
+description: Build a streaming support chat with the Next.js App Router, AI SDK useChat and an existing Better Auth session.
+keywords: [Next.js App Router, useChat, Better Auth]
 icon: Zap
 ---
 
@@ -35,7 +37,8 @@ export const agents = dimahAgent({
 });
 ```
 
-This example uses an existing Better Auth session. With another auth library,
+This example reads an existing [Better Auth session](https://www.better-auth.com/docs/concepts/session-management).
+With another auth library,
 replace the session lookup and return `{ id }` for the caller or `null` to
 deny access. The agent starts with no [tools](/docs/tools).
 

@@ -1,7 +1,12 @@
 # @dimah-agent/usage
 
-Reserve credits before a named agent starts a turn. When the AI SDK reports
-token usage, the plugin replaces the reservation with the actual charge.
+The [dimah-agent usage plugin](https://agent.dimah.dev/docs/usage) lets chat
+and background jobs share a credit budget. If both need 80 credits and the
+user has 100 left, only one can reserve its credits at a time.
+
+The plugin reserves credits in your database before the model runs.
+Your app sets the limits and converts token usage from the Vercel AI SDK
+into the final charge.
 
 ```bash
 npm i @dimah-agent/server @dimah-agent/usage ai@^7.1.15

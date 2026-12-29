@@ -4,13 +4,26 @@ How dimah-agent introduces itself.
 
 ## Identity
 
-| Line         | Copy                                                                                                | Where                                  |
-| ------------ | --------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Tagline      | The server backend for named agents                                                                 | Titles, first sentence of the overview |
-| Landing H1   | The server your AI SDK chat talks to                                                                | Landing                                |
-| One sentence | The browser sends an agent name. The server owns the model, the tools, and whether the turn starts. | Meta, OG                               |
+| Line       | Copy                                                                                    | Where                   |
+| ---------- | --------------------------------------------------------------------------------------- | ----------------------- |
+| Tagline    | TypeScript backend for AI SDK agents                                                    | Site title              |
+| Landing H1 | One backend for AI SDK agents.                                                          | Landing and social card |
+| Summary    | Define an agent once. Run it in chat and background jobs.                               | README and social card  |
+| Example    | Stream a reply with the support agent, then use the same agent to summarize the ticket. | Landing and overview    |
 
-Do not lead with Better Auth. The architecture is similar; the product is the named-agent door.
+Lead with the shared agent. The server chooses the model and checks tool
+permissions on every step. The AI SDK runs the turn. The optional usage
+plugin reserves credits in the app's database before the model runs.
+
+## Better Auth
+
+Use [The Better Auth architecture, for agents](https://agent.dimah.dev/docs#if-you-know-better-auth)
+in a badge above the headline. Explain the similarity with one instance, `handler`
+for HTTP, `api` for direct calls and plugins. The app supplies its own auth.
+
+Keep the product title and npm keywords independent of Better Auth. Name
+it in a guide's title when the guide shows an integration, as the Next.js
+quickstart does with `auth.api.getSession`.
 
 ## Words
 

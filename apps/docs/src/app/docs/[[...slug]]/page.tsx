@@ -18,7 +18,7 @@ import type { Metadata } from "next";
 import { createRelativeLink } from "fumadocs-ui/mdx";
 import {
   appName,
-  docsPageKeywords,
+  pageBrandKeywords,
   githubContentUrl,
   shareImage,
 } from "@/lib/shared";
@@ -26,7 +26,7 @@ import { docsPageJsonLd } from "@/lib/structured-data";
 import { getSiteUrl } from "@/lib/site-url";
 import { JsonLd } from "@/components/json-ld";
 import { PageUpdated } from "@/components/page-updated";
-import { documentTitle, sectionName } from "@/lib/source/navigation";
+import { sectionName } from "@/lib/source/navigation";
 
 export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
   const params = await props.params;
@@ -43,7 +43,8 @@ export default async function Page(props: PageProps<"/docs/[[...slug]]">) {
         data={docsPageJsonLd({
           origin: getSiteUrl().origin,
           url: page.url,
-          title: page.data.title,
+          title: page.data.metaTitle ?? page.data.title,
+          keywords: page.data.keywords,
           description: page.data.description,
           image: getPageImage(page).url,
           section: sectionName(page.path),
@@ -106,13 +107,13 @@ export async function generateMetadata(
   if (!page) notFound();
 
   const markdownUrl = getPageMarkdownUrl(page).url;
-  const title = documentTitle(page.data.title, page.path);
+  const title = page.data.metaTitle ?? page.data.title;
   const image = shareImage(getPageImage(page).url, title);
 
   return {
     title,
     description: page.data.description,
-    keywords: docsPageKeywords(page.data.title),
+    keywords: [...pageBrandKeywords, ...(page.data.keywords ?? [])],
     alternates: {
       canonical: page.url,
       types: {

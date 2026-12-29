@@ -1,12 +1,13 @@
 ---
 title: Overview
-description: dimah-agent is the server backend for named agents.
+metaTitle: Named agents for chat and background jobs
+description: dimah-agent is a TypeScript backend for named agents built on the Vercel AI SDK.
+keywords: [agent backend, tool permissions, credit limits]
 icon: BookOpen
 ---
 
-A named agent pairs a URL like `/api/agent/support` with a model and a set of
-permissions. Your chat sends messages to that URL. Your server reads the session
-and decides which tools the model can use.
+Give a support chat and a background job the same agent name. When you
+change the model or the tools a caller can use, both pick up the change.
 
 ```ts title="lib/agents.ts"
 import { dimahAgent } from "@dimah-agent/server";
@@ -23,8 +24,10 @@ export const agents = dimahAgent({
 });
 ```
 
-If `connect` returns both `search_code` and `create_issue`, the model only sees
-`search_code`. The same rule applies when a background job calls `support`.
+The browser sends messages to `/api/agent/support`. Your server reads the
+session in `resolveSubject` and loads tools in `connect`. Even if it loads
+both `search_code` and `create_issue`, the [tool policy](/docs/tools) above
+gives the model only `search_code` on every step.
 
 ## Two ways to run a turn
 
@@ -36,11 +39,23 @@ model and tool step needed to answer it. The AI SDK runs those steps.
 | [`agents.handler`](/docs/handler)       | A request from `useChat`       | A streaming `Response` |
 | [`agents.api.generate`](/docs/generate) | A subject, prompt, and job key | Text and token usage   |
 
+## If you know Better Auth
+
+[Better Auth](https://www.better-auth.com/docs/concepts/api) inspired the
+server API. Create one `dimahAgent()` instance, mount `agents.handler` for HTTP,
+call `agents.api` directly from server code and add [plugins](/docs/plugins)
+to that instance.
+
+Your app still handles sign-in. The [Next.js quickstart](/docs/quickstart)
+uses `auth.api.getSession` in `resolveSubject`. Any session lookup that
+returns a caller with an `id` or `null` works.
+
 ## Packages
 
-Start with `@dimah-agent/server`. The [quickstart](/docs/quickstart) connects
-a signed-in user to a support chat using your existing session and provider key.
+Start with [`@dimah-agent/server`](/docs/quickstart) to define agents,
+check access and connect [MCP tools](/docs/mcp).
 
-Add [`@dimah-agent/usage`](/docs/usage) to charge credits. It reserves a balance
-in your database before the call and settles it when usage arrives. Your app
-sets the limits and prices.
+Add [`@dimah-agent/usage`](/docs/usage) to reserve credits in your database
+before the model runs. If two calls each need 80 credits and the user has
+100 left, [only one can start](/docs/usage/holds) while the first hold is open.
+Your app sets the limits and converts reported token usage to credits.
