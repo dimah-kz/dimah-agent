@@ -5,11 +5,13 @@ import * as FilesComponents from "fumadocs-ui/components/files";
 import * as CardComponents from "fumadocs-ui/components/card";
 import * as StepsComponents from "fumadocs-ui/components/steps";
 import type { MDXComponents } from "mdx/types";
+import { AuthorQuote } from "@/components/author-quote";
 import { ErrorCodeTable } from "@/components/error-code-table";
 
 export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
+    AuthorQuote,
     ErrorCodeTable,
     ...AccordionComponents,
     ...TabsComponents,

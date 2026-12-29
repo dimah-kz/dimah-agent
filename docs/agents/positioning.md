@@ -25,6 +25,13 @@ Keep the product title and npm keywords independent of Better Auth. Name
 it in a guide's title when the guide shows an integration, as the Next.js
 quickstart does with `auth.api.getSession`.
 
+## Creator quote
+
+The [overview](../../apps/docs/content/docs/index.mdx#why-i-built-dimah-agent)
+explains why tool permissions live on the agent. The landing page, README
+and introductory blog post quote the closing paragraph. Keep those excerpts
+in sync when editing the note.
+
 ## Words
 
 | Say                                    | Not                       |

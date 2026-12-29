@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AuthorQuote } from "@/components/author-quote";
 import { CachedCode } from "@/components/home/cached-code";
 import { CodeTabs } from "@/components/home/code-tabs";
 import { ServerArt } from "@/components/home/server-art";
@@ -194,6 +195,11 @@ export default function HomePage() {
             }))}
           />
         </section>
+
+        <AuthorQuote excerpt>
+          When I read an agent’s definition, I want to know who can run it and
+          what it can do on their behalf.
+        </AuthorQuote>
       </div>
       <footer className="site-footer">
         <div>

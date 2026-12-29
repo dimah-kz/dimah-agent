@@ -39,6 +39,22 @@ model and tool step needed to answer it. The AI SDK runs those steps.
 | [`agents.handler`](/docs/handler)       | A request from `useChat`       | A streaming `Response` |
 | [`agents.api.generate`](/docs/generate) | A subject, prompt, and job key | Text and token usage   |
 
+## Why I built dimah-agent
+
+<AuthorQuote>
+
+Looking up an order and issuing a refund are both tool calls. Only one
+of them moves money.
+
+When I read an agent’s definition, I want to know who can run it and
+what it can do on their behalf.
+
+</AuthorQuote>
+
+On the `support` agent, [`authorize`](/docs/agents#agent-access) can let
+both customers and staff start a chat. [`policy`](/docs/tools) can then
+make the refund tool available only to staff.
+
 ## If you know Better Auth
 
 [Better Auth](https://www.better-auth.com/docs/concepts/api) inspired the

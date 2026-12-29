@@ -16,6 +16,12 @@ to that instance and keep your existing auth.
 
 [Quickstart](https://agent.dimah.dev/docs/quickstart) · [Documentation](https://agent.dimah.dev/docs) · [Next.js example](examples/with-nextjs) · [Discussions](https://github.com/dimah-kz/dimah-agent/discussions)
 
+> When I read an agent’s definition, I want to know who can run it and
+> what it can do on their behalf.
+>
+> — [Dimah](https://dimah.dev), creator of dimah-agent ·
+> [Why I built dimah-agent](https://agent.dimah.dev/docs#why-i-built-dimah-agent)
+
 ## Install
 
 Install the server and the AI SDK on Node.js 24 or later.
