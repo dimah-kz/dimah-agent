@@ -1,5 +1,5 @@
 import { APICallError, LoadAPIKeyError, jsonSchema } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import { createAgentEndpoint } from "./http/create-endpoint";
@@ -19,28 +19,25 @@ function textModel(text: string) {
       warnings: [],
     }),
     doStream: async () => ({
-      stream: new ReadableStream({
-        start(controller) {
-          controller.enqueue({ type: "stream-start", warnings: [] });
-          controller.enqueue({ type: "text-start", id: "t1" });
-          controller.enqueue({ type: "text-delta", id: "t1", delta: text });
-          controller.enqueue({ type: "text-end", id: "t1" });
-          controller.enqueue({
-            type: "finish",
-            finishReason: { unified: "stop", raw: "stop" },
-            usage: {
-              inputTokens: {
-                total: 3,
-                noCache: 3,
-                cacheRead: 0,
-                cacheWrite: 0,
-              },
-              outputTokens: { total: 2, text: 2, reasoning: 0 },
+      stream: convertArrayToReadableStream([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: text },
+        { type: "text-end", id: "t1" },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            inputTokens: {
+              total: 3,
+              noCache: 3,
+              cacheRead: 0,
+              cacheWrite: 0,
             },
-          });
-          controller.close();
+            outputTokens: { total: 2, text: 2, reasoning: 0 },
+          },
         },
-      }),
+      ]),
     }),
   });
 }

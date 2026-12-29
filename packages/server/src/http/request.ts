@@ -1,13 +1,21 @@
-import { validateUIMessages, type UIMessage } from "ai";
+import { safeValidateUIMessages, type UIMessage } from "ai";
+import { z } from "zod";
 import { isContinuation } from "../turn/messages";
 import { agentError } from "../error";
 
-export type ChatTrigger =
-  "submit-message" | "regenerate-message" | "resume-stream";
+// Validate only the transport envelope here. The SDK owns the message format.
+const envelope = z.object({
+  messages: z.array(z.unknown()),
+  trigger: z
+    .enum(["submit-message", "regenerate-message", "resume-stream"])
+    .default("submit-message"),
+  operationId: z.unknown().optional(),
+  messageId: z.unknown().optional(),
+});
 
 export interface ChatRequestBody {
   messages: UIMessage[];
-  trigger: ChatTrigger | "continue";
+  trigger: z.infer<typeof envelope>["trigger"] | "continue";
   operationId?: string;
 }
 
@@ -16,13 +24,8 @@ export interface ChatRequestBody {
  * `body.id` is the chat id. The top-level `messageId` is unset on a normal send.
  */
 export function userMessageId(messages: readonly UIMessage[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role === "user") {
-      if (!message.id?.trim()) break;
-      return message.id;
-    }
-  }
+  const last = messages.findLast((message) => message.role === "user");
+  if (last?.id.trim()) return last.id;
   throw agentError(
     "MESSAGE_ID_REQUIRED",
     "The request has no user message id.",
@@ -36,27 +39,20 @@ export async function readChatBody(request: Request): Promise<ChatRequestBody> {
   } catch {
     throw agentError("INVALID_BODY", "The request body is not JSON.");
   }
-  if (typeof body !== "object" || body === null) {
-    throw agentError("INVALID_BODY", "The request body is not an object.");
-  }
-  const record = body as Record<string, unknown>;
-  const trigger = record.trigger;
-  if (
-    trigger !== undefined &&
-    trigger !== "submit-message" &&
-    trigger !== "regenerate-message" &&
-    trigger !== "resume-stream"
-  ) {
-    throw agentError("INVALID_BODY", "The request trigger is not recognized.");
-  }
-
-  if (Array.isArray(record.messages)) {
-    const last: unknown = record.messages.findLast(
-      (item: unknown) =>
-        !!item &&
-        typeof item === "object" &&
-        "role" in item &&
-        item.role === "user",
+  const parsed = envelope.safeParse(body);
+  if (!parsed.success)
+    throw agentError("INVALID_BODY", "Invalid chat request.");
+  const record = parsed.data;
+  const { trigger } = record;
+  const result = await safeValidateUIMessages({ messages: record.messages });
+  if (!result.success) {
+    // Preserve the more specific public error for a missing ID.
+    const last = record.messages.findLast(
+      (part) =>
+        typeof part === "object" &&
+        part !== null &&
+        "role" in part &&
+        part.role === "user",
     );
     if (
       last &&
@@ -68,14 +64,9 @@ export async function readChatBody(request: Request): Promise<ChatRequestBody> {
         "The last user message needs an ID.",
       );
     }
-  }
-  let messages: UIMessage[];
-  try {
-    messages = await validateUIMessages({ messages: record.messages });
-  } catch {
     throw agentError("INVALID_BODY", "The request messages are not valid.");
   }
-
+  const messages = result.data;
   if (messages.some((message) => message.role === "system")) {
     throw agentError(
       "INVALID_BODY",

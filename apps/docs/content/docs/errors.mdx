@@ -53,7 +53,9 @@ public text in an explicit `AgentError` message.
 | `authorize`                                                       | Check access to the named agent.                      |
 | `prepareMessages`, `admit`, `connect`, `policy`, `beforeProvider` | Prepare the turn and run admission checks.            |
 | `prepareStep`                                                     | Apply the agent's per-step settings.                  |
+| `stopWhen`                                                        | Evaluate the agent's stop conditions.                 |
 | `provider`                                                        | Run the AI SDK, including streaming and cancellation. |
+| `chatEnd`                                                         | Run the app's optional chat persistence callback.     |
 | `settle`, `release`, `abandon`, `close`                           | Finish plugin hooks and close tools.                  |
 
 Once chat starts streaming, HTTP status is already committed. The UI receives

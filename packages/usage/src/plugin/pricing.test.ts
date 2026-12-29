@@ -1,5 +1,6 @@
+import { tool } from "ai";
 import { dimahAgent } from "@dimah-agent/server";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import { createMemoryLedger } from "../testing";
@@ -33,19 +34,75 @@ function searchModel() {
     provider: "first",
     doGenerate: async () => ({ content: [call], warnings: [], ...finish }),
     doStream: async () => ({
-      stream: new ReadableStream({
-        start(controller) {
-          controller.enqueue({ type: "stream-start", warnings: [] });
-          controller.enqueue(call);
-          controller.enqueue({ type: "finish", ...finish });
-          controller.close();
-        },
-      }),
+      stream: convertArrayToReadableStream([
+        { type: "stream-start", warnings: [] },
+        call,
+        { type: "finish", ...finish },
+      ]),
     }),
   });
 }
 
 describe("usage pricing", () => {
+  it("settles both model steps if a tool result cannot be serialized for the UI", async () => {
+    const wait = Promise.withResolvers<void>();
+    const second = model(wait.promise);
+    const close = vi.fn();
+    const onError = vi.fn();
+    const price = vi.fn<UsageOptions["toCredits"]>(
+      ({ usage }) => usage.totalTokens ?? 0,
+    );
+    const search = tool({
+      inputSchema: z.object({}),
+      // Valid for this tool's model converter, invalid in a JSON event.
+      execute: async () => ({ id: 123n }),
+      toModelOutput: ({ output }) => ({
+        type: "text",
+        value: String(output.id),
+      }),
+    });
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      onError,
+      agents: {
+        support: {
+          model: searchModel(),
+          connect: () => ({ tools: { search }, close }),
+          policy: () => ({ tools: ["search"] }),
+          prepareStep: ({ stepNumber }) =>
+            stepNumber ? { model: second } : {},
+        },
+      },
+      plugins: [
+        usage({
+          ledger: createMemoryLedger(),
+          quote: () => ({ hold: 80, budgets: [{ id: "team", limit: 100 }] }),
+          toCredits: price,
+          canReadBudget: () => false,
+        }),
+      ],
+    });
+    const response = await agents.handler(request("m"));
+    try {
+      await expect(response.text()).rejects.toThrow();
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      wait.resolve();
+    }
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(price).toHaveBeenCalledTimes(1);
+    expect(price.mock.calls[0]?.[0].steps).toHaveLength(2);
+    expect((await agents.usage.listHolds()).holds).toMatchObject([
+      {
+        status: "settled",
+        settledCredits: 10,
+        inputTokens: 7,
+        outputTokens: 3,
+      },
+    ]);
+  });
+
   it("rejects an unknown unreported usage policy at setup", () => {
     expect(() =>
       usage({
@@ -59,9 +116,14 @@ describe("usage pricing", () => {
     ).toThrow(/unreportedUsage/);
   });
 
-  it.each(["chat", "job"])(
-    "settles the completed step when the next prepareStep fails in a %s",
-    async (mode) => {
+  it.each([
+    ["chat", "prepareStep"],
+    ["job", "prepareStep"],
+    ["chat", "stopWhen"],
+    ["job", "stopWhen"],
+  ])(
+    "settles the completed step in a %s when %s fails",
+    async (mode, phase) => {
       const first = searchModel();
       const price = vi.fn<UsageOptions["toCredits"]>(() => 7);
       const onError = vi.fn();
@@ -81,8 +143,14 @@ describe("usage pricing", () => {
             }),
             policy: () => ({ tools: ["search"] }),
             prepareStep: ({ stepNumber }) => {
-              if (stepNumber) throw new Error("step setup failed");
+              if (phase === "prepareStep" && stepNumber)
+                throw new Error("step setup failed");
               return {};
+            },
+            stopWhen() {
+              if (phase === "stopWhen")
+                throw new Error("stop condition failed");
+              return false;
             },
           },
         },
@@ -95,11 +163,21 @@ describe("usage pricing", () => {
           }),
         ],
       });
-      if (mode === "chat") await (await agents.handler(request("m"))).text();
-      else await agents.api.generate(job).catch(() => undefined);
+      // The SDK can terminate a stream after the HTTP response has started.
+      const result =
+        mode === "chat"
+          ? await agents.handler(request("m"))
+          : await agents.api.generate(job).catch((error: unknown) => error);
+      if (result instanceof Response)
+        await result.text().catch(() => undefined);
+      expect(result).toMatchObject(
+        mode === "chat"
+          ? { status: 200 }
+          : { code: "CONFIGURATION_ERROR", retryable: false },
+      );
       await vi.waitFor(() =>
         expect(onError).toHaveBeenCalledWith(
-          expect.objectContaining({ phase: "prepareStep" }),
+          expect.objectContaining({ phase }),
         ),
       );
       expect(price).toHaveBeenCalledTimes(1);

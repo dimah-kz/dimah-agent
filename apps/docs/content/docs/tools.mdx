@@ -31,8 +31,9 @@ For remote tools, return the same shape from an [MCP connection](/docs/mcp).
 | Search, create  | No policy         | None                   |
 | No connection   | Search            | None                   |
 
-The server removes disallowed tools before calling the AI SDK. A turn with
-an empty list can still generate text.
+The server uses the AI SDK's `filterActiveTools` to remove disallowed tools
+from the tool set. A turn with an empty list can still generate text. If
+a configured policy omits its list, the server stops the turn.
 
 ## Narrow a step
 
@@ -46,3 +47,27 @@ Pass `prepareStep` on the agent definition. For a read-only caller, the server
 removes `create_issue` from this result on every step. A tool name grants
 access to the function. Check access to individual resources inside that
 function using the caller's identity.
+
+## Stop after a tool call
+
+```ts
+import { hasToolCall } from "ai";
+
+const support = {
+  model,
+  connect: () => ({ tools: { search_code, create_issue } }),
+  policy: () => ({ tools: ["search_code", "create_issue"] }),
+  toolCallConcurrency: 1,
+  maxSteps: 5,
+  stopWhen: hasToolCall("create_issue"),
+} satisfies AgentDefinition;
+```
+
+With `toolCallConcurrency: 1`, the SDK executes calls in order within a
+step. The default allows parallel execution. Choose a limit for tools that
+modify shared state. Keep writes idempotent in the tool itself.
+
+`stopWhen` accepts one AI SDK stop condition or an array. The loop ends after
+the current step if any condition matches. Other calls from that same step
+can still run. The server always includes the `maxSteps` ceiling. Here the
+model gets no additional step to summarize a newly created issue.

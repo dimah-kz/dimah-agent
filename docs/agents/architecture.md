@@ -21,7 +21,7 @@ That is worth a library because the AI SDK already is the primitive, the way the
 
 | Concern                                            | Use                                                                                                                                        |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Model call, tool loop, UI message stream           | `ai` (AI SDK 7): `streamText`, `generateText`, `totalUsage`, the UI message stream                                                         |
+| Model call, tool loop, UI message stream           | `ai` (AI SDK 7): `streamText`, `generateText`, `usage`, the UI message stream                                                              |
 | MCP client and tool schemas                        | `@ai-sdk/mcp`                                                                                                                              |
 | Browser chat                                       | `useChat` with `DefaultChatTransport` pointed at this library's URL                                                                        |
 | Login and orgs                                     | The app. `resolveSubject` reads the session. Better Auth is the expected example, not a dependency.                                        |
@@ -209,3 +209,12 @@ Build in this order. Do not start a later row while the row above does not work.
 - Detect late settlements. Report expiry and allow trusted server code to recover a failed charge by exact attempt ID without calling a model. Keep expiry final and make duplicate recovery harmless.
 - Upgrade development schema 1.0.0 to 1.1.0 without losing open holds, balances or replay keys. Old compact keys lost the source, so guard both submit and job retries. Verify database versions on each adapter.
 - The ledger and its write types are internal. Ship the in-memory implementation only under `@dimah-agent/usage/testing`. Documented app hooks are public. Keep storage extension points private until a real third-party integration needs them.
+
+### AI SDK integration for 0.1.0
+
+- Use the SDK's UI validators, final-step completion checks and model history validation. Keep ownership and approval verification in the app. Apply the connected tools' schemas and output converters to verified continuations.
+- Filter the actual tool set with `filterActiveTools` and intersect every step with that set. An undefined list would grant every tool in the SDK. Reject malformed app policies.
+- Let the SDK enforce provider retry and tool concurrency limits. Compose additional `stopWhen` conditions with the server's step ceiling.
+- Accept `Output` specifications only from jobs. The SDK validates structured results. Keep the existing text result and settle any reported work even if output validation fails.
+- Use SDK UI stream callbacks for opt-in assistant message persistence. Reuse only verified assistant IDs. Keep saved chat data in the app and separate from usage accounting.
+- Preserve missing token counts when a turn stops early. SDK `tokenUsage()` totals normalize missing counts to zero. Retain the shared abort signal so jobs can identify a timeout even when a provider throws a generic cancellation error.

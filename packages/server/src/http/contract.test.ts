@@ -47,6 +47,34 @@ describe("public HTTP errors", () => {
     },
   );
 
+  it("enforces the actual byte limit across chunks and cancels an oversized upload", async () => {
+    const cancel = vi.fn();
+    const resolveSubject = vi.fn(() => ({ id: "arya" }));
+    const agents = dimahAgent({
+      resolveSubject,
+      agents: { support: { model: "test/model" } },
+      maxRequestBodySize: 5,
+    });
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("aab"));
+        controller.enqueue(new TextEncoder().encode("€"));
+      },
+      cancel,
+    });
+    const request = new Request("https://app.test/api/agent/support", {
+      method: "POST",
+      body,
+      headers: { "content-type": "application/json", "content-length": "3" },
+      duplex: "half",
+    } as RequestInit);
+    const response = await agents.handler(request);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ code: "REQUEST_TOO_LARGE" });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(resolveSubject).not.toHaveBeenCalled();
+  });
+
   it("returns Allow for registered routes before reading the body or invoking a handler", async () => {
     const resolveSubject = vi.fn(() => ({ id: "arya" }));
     const endpoint = vi.fn(() => ({ ok: true }));
@@ -166,6 +194,70 @@ describe("public HTTP errors", () => {
                 state: "output-available",
                 output: "done",
               })),
+            },
+          ],
+          trigger: "regenerate-message",
+          messageId: "a",
+        },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [
+        {
+          messages: [
+            ...messages,
+            {
+              ...tool,
+              parts: [
+                ...tool.parts,
+                {
+                  type: "tool-lookup",
+                  toolCallId: "lookup-2",
+                  input: {},
+                  state: "approval-requested",
+                  approval: { id: "a2" },
+                },
+              ],
+            },
+          ],
+        },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [
+        {
+          messages: [
+            ...messages,
+            {
+              ...tool,
+              parts: [
+                {
+                  type: "dynamic-tool",
+                  toolName: "lookup",
+                  toolCallId: "lookup-2",
+                  input: {},
+                  state: "output-available",
+                  output: "partial",
+                  preliminary: true,
+                },
+              ],
+            },
+          ],
+        },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [
+        {
+          messages: [
+            ...messages,
+            {
+              ...tool,
+              parts: [
+                {
+                  type: "tool-lookup",
+                  toolCallId: "lookup-1",
+                  input: {},
+                  state: "input-available",
+                },
+              ],
             },
           ],
           trigger: "regenerate-message",

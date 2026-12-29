@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { dimahAgent } from "@dimah-agent/server";
 import { usage } from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
+import { Output } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 
 const subject = { id: "arya", orgId: "team", plan: "pro" };
@@ -12,8 +13,13 @@ const agents = dimahAgent({
   agents: {
     summary: {
       model: new MockLanguageModelV4({
-        doGenerate: async () => ({
-          content: [{ type: "text", text: "ok" }],
+        doGenerate: async ({ responseFormat }) => ({
+          content: [
+            {
+              type: "text",
+              text: responseFormat?.type === "json" ? '{"result":"ok"}' : "ok",
+            },
+          ],
           finishReason: { unified: "stop", raw: "stop" },
           usage: {
             inputTokens: { total: 4, noCache: 4, cacheRead: 0, cacheWrite: 0 },
@@ -70,8 +76,22 @@ const result = await agents.api.generate({
   idempotencyKey: "job",
 });
 assert.equal(result.text, "ok");
+// @ts-expect-error Plain text calls do not promise a parsed result.
+assert.equal(result.output, undefined);
 assert.equal((await agents.usage.budget({ id: subject.orgId })).used, 2);
 assert.equal(
   (await agents.usage.getHold({ id: result.attemptId }))?.metadata?.agents,
   "summary",
 );
+
+const structured = await agents.api.generate({
+  agent: "summary",
+  subject,
+  context: { projectId: subject.orgId },
+  prompt: "hello",
+  idempotencyKey: "choice-output",
+  output: Output.choice({ options: ["ok", "retry"] }),
+});
+const choice: "ok" | "retry" = structured.output;
+assert.equal(choice, "ok");
+assert.equal((await agents.usage.budget({ id: subject.orgId })).used, 4);

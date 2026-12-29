@@ -24,12 +24,14 @@ icon: Waypoints
 The AI SDK runs the tool loop. Before each step the server limits `activeTools` to
 the original allow-list and caps the requested output at the agent's
 `maxOutputTokens`, including when `prepareStep` switches models. The default
-limit is eight steps.
+limit is eight steps. An agent's [stop conditions](/docs/tools) can end the
+loop earlier. `maxRetries` and `toolCallConcurrency` apply inside the SDK.
 
 ## When the turn ends
 
 The server passes total usage and [per-step usage](/docs/usage/quote) to `settle` and closes the tool connection.
-A chat receives a UI message stream. A job receives `{ attemptId, text, usage }`.
+A chat receives a UI message stream. A job receives `{ attemptId, text, usage }`
+plus the parsed [output](/docs/generate) when requested.
 
 If setup or the first `prepareStep` fails before a model call or tool execution,
 the usage plugin refunds the reservation.

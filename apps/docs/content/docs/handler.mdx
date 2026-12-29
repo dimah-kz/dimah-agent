@@ -83,6 +83,45 @@ The hook also receives `agent`, `context`, `trigger` and `request`. It can suppl
 system context. Its result must pass UI message validation and preserve
 the last user message ID. A failed check stops admission. Jobs skip this hook.
 
+## Save the assistant message
+
+```ts
+const support = {
+  model,
+  chat: {
+    sendReasoning: false,
+    sendSources: true,
+    async onEnd({ subject, agent, userMessageId, responseMessage, outcome }) {
+      if (outcome.status !== "completed") return;
+      await upsertReply(subject.id, agent, userMessageId, responseMessage);
+    },
+  },
+} satisfies AgentDefinition;
+```
+
+Implement `upsertReply` in your app. With `chat.onEnd`, the SDK gives the
+browser and your callback the same assistant message ID. A verified
+continuation updates the existing message. Save pending tool calls from this
+server-side message to check the next request.
+
+| Option          | Default | Effect                                                    |
+| --------------- | ------- | --------------------------------------------------------- |
+| `sendReasoning` | `true`  | Include reasoning parts in the UI stream.                 |
+| `sendSources`   | `false` | Include source parts supplied by the provider.            |
+| `onEnd`         | Unset   | Receive the SDK response message and stream outcome once. |
+
+The callback also receives `context`, `attemptId`, `operationId`,
+`isContinuation`, `isAborted`, and the SDK's optional `finishReason` and
+`isCancelled`. The stream awaits the callback. A persistence failure reaches
+[onError](/docs/errors) with phase `chatEnd` and leaves the charge intact.
+The server keeps reading the stream if the response reader disconnects.
+A request abort can still interrupt generation. Check the outcome before
+saving a complete answer. The usage ledger stores no chat messages.
+
+Return JSON-safe tool results to the UI. A `toModelOutput` converter changes
+what the model reads. It cannot serialize a `BigInt` for the browser. If
+encoding fails, the server continues to collect usage from the model.
+
 ## Continue a tool call
 
 ```ts
@@ -100,8 +139,11 @@ const support = {
 
 For tools with `needsApproval`, submit the AI SDK approval response through
 the usual transport. The server derives `continue` from an approval response
-or a tool result in the final assistant step of a submit. Sending `continue`
-as the request trigger is invalid.
+or a tool result in the final assistant step of a submit. The SDK checks that
+the step is complete. A pending approval or preliminary
+tool output cannot resume generation. For regeneration, omit the assistant's
+final tool step as the SDK does. Sending `continue` as the request
+trigger is invalid.
 
 Implement `verifyPendingStep` in the app. Check ownership, agent, user message,
 pending call IDs, tool names, original inputs and each decision against server
@@ -112,7 +154,11 @@ the ordinary message array.
 
 Continuations require a `TrustedContinuation` result from `prepareMessages`.
 Unverified continuations and approval responses in ordinary history return
-`403 CONTINUATION_FORBIDDEN` before tools open. With usage enabled, each
+`403 CONTINUATION_FORBIDDEN` before tools open. After connecting tools, the
+server checks static tool parts against their SDK schemas. Validate dynamic
+tool parts in your app. A failed schema check releases the reservation.
+The SDK applies the available tools'
+`toModelOutput` converters to that history. With usage enabled, each
 verified step reserves its own credits and reusing a settled ID cannot
 execute the tool again.
 

@@ -43,20 +43,58 @@ including the fields returned by `resolveSubject`.
 | `subject`        | The caller with a nonempty `id` and any fields your callbacks need.                         |
 | `context`        | Required when [resolveContext](/docs/agents) is configured. Supply its trusted result type. |
 | `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.                        |
+| `output`         | Optional AI SDK output specification. TypeScript infers the parsed result.                  |
 | `idempotencyKey` | A nonempty string unique to the logical turn.                                               |
 | `abortSignal`    | Optional cancellation signal. The earliest signal or agent deadline wins.                   |
 
-Set system instructions on the agent. Invalid prompts fail before a reservation.
+Set system instructions on the agent. The SDK checks message shapes and
+pairs tool results and approvals with prior requests before a reservation.
+Every pending client tool call needs a result or a matching approval response
+in the final tool message.
 Use `attemptId` to [inspect the reservation](/docs/usage/history). A cancelled
 job throws `TURN_ABORTED` or `TURN_TIMEOUT`. Cancellation before generation
 releases the hold. After generation starts, [completed steps](/docs/usage/holds)
 can still incur charges.
 
+## Structured output
+
+```ts
+import { Output } from "ai";
+import { z } from "zod";
+
+const result = await agents.api.generate({
+  agent: "support",
+  subject: { id: job.userId },
+  prompt: job.transcript,
+  idempotencyKey: job.id,
+  output: Output.object({
+    schema: z.object({
+      summary: z.string(),
+      priority: z.enum(["low", "normal", "high"]),
+    }),
+  }),
+});
+
+const priority = result.output.priority;
+```
+
+Use a model that supports the requested format. Supply the output
+specification in trusted job code. The AI SDK validates the result and
+infers `priority` as `"low" | "normal" | "high"`. You can also use
+`Output.array` or `Output.choice`. The original `text`, `usage` and
+`attemptId` remain available. Omit `output` for the usual text result.
+
+When the SDK cannot parse a structured result or a tool loop stops without
+the requested output, the job throws `PROVIDER_ERROR` with `retryable: false`.
+Reported usage still counts. Inspect the [attempt](/docs/usage/history)
+before starting a new operation.
+
 ## Retries
 
 The job key becomes both `operationId` and `userMessageId` with `source: "job"`.
 A chat message with the same ID has a separate reservation.
-Reuse the key when retrying the same job. With [usage](/docs/usage/holds),
+An agent's `maxRetries` controls provider retries within one step.
+Those calls share the current reservation. Reuse the key when retrying the same job. With [usage](/docs/usage/holds),
 an open turn throws `TURN_IN_PROGRESS` and a completed one throws `TURN_SETTLED`.
 Store the result in your job system if you need to retrieve it later.
 

@@ -1,4 +1,13 @@
-import { isToolUIPart, validateUIMessages, type UIMessage } from "ai";
+import {
+  convertToModelMessages,
+  isToolUIPart,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  safeValidateUIMessages,
+  validateUIMessages,
+  type ToolSet,
+  type UIMessage,
+} from "ai";
 import { agentError } from "../error";
 import type { AgentSubject, TurnTrigger } from "../plugin/types";
 
@@ -27,15 +36,23 @@ export function isContinuation(messages: UIMessage[]) {
   const last = messages.at(-1);
   if (last?.role !== "assistant") return false;
   const start = last.parts.findLastIndex((part) => part.type === "step-start");
-  return last.parts.some(
-    (part, index) =>
-      index > start &&
-      isToolUIPart(part) &&
-      (part.state === "approval-responded" ||
-        part.state === "output-available" ||
-        part.state === "output-error" ||
-        part.state === "output-denied"),
-  );
+  const tools = last.parts.slice(start + 1).filter(isToolUIPart);
+  if (!tools.length) return false;
+
+  if (lastAssistantMessageIsCompleteWithApprovalResponses({ messages }))
+    return true;
+  // The SDK's client-tool check skips provider-executed parts. Don't let a
+  // completed client result mask a pending approval or preliminary output.
+  if (
+    lastAssistantMessageIsCompleteWithToolCalls({ messages }) &&
+    !tools.some(
+      (part) =>
+        part.state === "approval-requested" ||
+        (part.state === "output-available" && part.preliminary),
+    )
+  )
+    return true;
+  throw unverified();
 }
 
 function unverified() {
@@ -84,6 +101,9 @@ export async function prepareChat<Subject extends AgentSubject, Context>(
     if (!isContinuation(messages)) throw unverified();
     return { messages, operationId: continuation.operationId };
   }
+  // Regeneration must not resubmit a tool step as an ordinary turn.
+  if (trigger === "regenerate-message" && isContinuation(messages))
+    throw unverified();
   // The SDK can also encode an approval on a completed tool part. Reject
   // those on the trailing assistant message unless the app verified the step.
   const last = messages.at(-1);
@@ -100,4 +120,16 @@ export async function prepareChat<Subject extends AgentSubject, Context>(
     throw unverified();
   }
   return { messages, operationId };
+}
+
+/** Use the tool schemas and output converters only for app-verified continuations. */
+export async function chatPrompt(
+  messages: UIMessage[],
+  tools: ToolSet,
+  trigger: TurnTrigger,
+) {
+  if (trigger !== "continue") return convertToModelMessages(messages);
+  const validated = await safeValidateUIMessages({ messages, tools });
+  if (!validated.success) throw unverified();
+  return convertToModelMessages(validated.data, { tools });
 }

@@ -1,11 +1,16 @@
-import type { PrepareStepFunction, ToolSet } from "ai";
+import { filterActiveTools, type PrepareStepFunction, type ToolSet } from "ai";
+import { agentError } from "../error";
 
 /** Keep only the tools the allow-list names and the connection actually returned. */
 export function filterTools(tools: ToolSet, allow: readonly string[]): ToolSet {
-  const allowed = new Set(allow);
-  return Object.fromEntries(
-    Object.entries(tools).filter(([name]) => allowed.has(name)),
-  );
+  // The SDK treats undefined as unrestricted. An invalid app policy must fail closed.
+  if (!Array.isArray(allow) || allow.some((name) => typeof name !== "string")) {
+    throw agentError(
+      "CONFIGURATION_ERROR",
+      "The tool policy must return an allow-list.",
+    );
+  }
+  return filterActiveTools({ tools, activeTools: allow });
 }
 
 /**

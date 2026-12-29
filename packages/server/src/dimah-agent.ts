@@ -1,11 +1,15 @@
-import { createGenerate, type GenerateInput } from "./api/generate";
+import {
+  createGenerate,
+  type Generate,
+  type GenerateInput,
+} from "./api/generate";
 import { createAgentRouter } from "./http/router";
 import { publicRoutes, type AgentRoute } from "./http/routes";
 import { applyPlugins } from "./plugin/apply-plugins";
 import type { AgentPlugin, AgentSubject, PluginApis } from "./plugin/types";
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from "./http/body";
 import type { ErrorHandler } from "./turn/attempt";
-import type { AgentDefinition, GenerateOutcome } from "./turn/begin";
+import type { AgentDefinition } from "./turn/begin";
 
 export interface DimahAgentOptions<
   Subject extends AgentSubject,
@@ -41,9 +45,7 @@ export type DimahAgent<
 > = {
   handler: (request: Request) => Promise<Response>;
   api: {
-    generate: (
-      input: GenerateInput<Subject, Name, Context>,
-    ) => Promise<GenerateOutcome>;
+    generate: Generate<Subject, Name, Context>;
   };
   $ERROR_CODES: Record<string, number>;
   /** Routes the handler serves, including `basePath`. */
@@ -89,16 +91,33 @@ export function dimahAgent<
     ) {
       throw new TypeError(`authorize for "${name}" must be a function.`);
     }
-    for (const key of ["maxSteps", "maxOutputTokens", "timeoutMs"] as const) {
+    if (agent.stopWhen !== undefined) {
+      const conditions = Array.isArray(agent.stopWhen)
+        ? agent.stopWhen
+        : [agent.stopWhen];
+      if (conditions.some((condition) => typeof condition !== "function")) {
+        throw new TypeError(
+          `stopWhen for "${name}" needs SDK stop conditions.`,
+        );
+      }
+    }
+    for (const key of [
+      "maxSteps",
+      "maxOutputTokens",
+      "timeoutMs",
+      "toolCallConcurrency",
+      "maxRetries",
+    ] as const) {
       const value = agent[key];
+      const minimum = key === "maxRetries" ? 0 : 1;
       if (
         value !== undefined &&
         (!Number.isSafeInteger(value) ||
-          value < 1 ||
+          value < minimum ||
           (key === "timeoutMs" && value > 2_147_483_647))
       ) {
         throw new RangeError(
-          `${key} for "${name}" must be a positive integer${key === "timeoutMs" ? " up to 2147483647" : ""}.`,
+          `${key} for "${name}" must be a ${minimum ? "positive" : "nonnegative"} integer${key === "timeoutMs" ? " up to 2147483647" : ""}.`,
         );
       }
     }

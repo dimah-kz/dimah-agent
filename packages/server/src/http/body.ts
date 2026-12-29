@@ -22,39 +22,28 @@ export async function readCappedBody(
   request: Request,
   maxSize: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > maxSize) {
-    throw agentError(
-      "REQUEST_TOO_LARGE",
-      `The request body is larger than ${maxSize} bytes.`,
-    );
-  }
-  if (request.body === null) {
-    throw agentError("INVALID_BODY", "The request has no body.");
-  }
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maxSize) {
-      void reader.cancel().catch(() => undefined);
+  function checkSize(bytes: number) {
+    if (bytes > maxSize) {
       throw agentError(
         "REQUEST_TOO_LARGE",
         `The request body is larger than ${maxSize} bytes.`,
       );
     }
-    chunks.push(value);
   }
 
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
+  checkSize(Number(request.headers.get("content-length")));
+  if (request.body === null) {
+    throw agentError("INVALID_BODY", "The request has no body.");
   }
-  return bytes;
+  let size = 0;
+  const limited = request.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        checkSize(size);
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  return new Response(limited).bytes();
 }

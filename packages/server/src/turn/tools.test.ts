@@ -5,6 +5,13 @@ import { filterTools, wrapPrepareStep } from "./tools";
 const schema = jsonSchema({ type: "object", properties: {} });
 
 describe("filterTools", () => {
+  it("fails closed if a JavaScript policy omits the allow-list", () => {
+    expect(() =>
+      // @ts-expect-error Untyped callers must not inherit unrestricted SDK access.
+      filterTools({ write: { inputSchema: schema } }, undefined),
+    ).toThrow(/allow-list/);
+  });
+
   it("drops tools the allow-list does not name", () => {
     const tools = filterTools(
       {

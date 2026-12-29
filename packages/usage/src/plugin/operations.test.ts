@@ -5,7 +5,7 @@ import {
   lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage,
 } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createMemoryLedger } from "../testing";
@@ -140,36 +140,39 @@ describe("operation identity", () => {
     const execute = vi.fn(async () => "approved");
     const provider = new MockLanguageModelV4({
       doStream: async () => ({
-        stream: new ReadableStream({
-          start(controller) {
-            controller.enqueue({ type: "stream-start", warnings: [] });
-            controller.enqueue({
-              type: "tool-call",
-              toolName: "lookup",
-              toolCallId: "lookup-1",
-              input: "{}",
-            });
-            controller.enqueue({
-              type: "finish",
-              finishReason: { unified: "tool-calls", raw: "tool-calls" },
-              usage: {
-                inputTokens: {
-                  total: 3,
-                  noCache: 3,
-                  cacheRead: 0,
-                  cacheWrite: 0,
-                },
-                outputTokens: { total: 2, text: 2, reasoning: 0 },
-              },
-            });
-            controller.close();
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          {
+            type: "tool-call",
+            toolName: "lookup",
+            toolCallId: "lookup-1",
+            input: "{}",
           },
-        }),
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool-calls" },
+            usage: {
+              inputTokens: {
+                total: 3,
+                noCache: 3,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+              outputTokens: { total: 2, text: 2, reasoning: 0 },
+            },
+          },
+        ]),
       }),
     });
     const verified: UIMessage[] = [];
+    const saved: UIMessage[] = [];
     const { agents, onError } = setup({
       model: provider,
+      chat: {
+        onEnd({ outcome, responseMessage }) {
+          if (outcome.status === "completed") saved.push(responseMessage);
+        },
+      },
       connect: () => ({
         tools: {
           lookup: { inputSchema: z.object({}), needsApproval: true, execute },
@@ -186,9 +189,12 @@ describe("operation identity", () => {
       api: "https://app.test/api/agent/support",
       fetch: async (url, params) => agents.handler(new Request(url, params)),
     });
-    const messages: UIMessage[] = [
-      { role: "user", id: "u1", parts: [{ type: "text", text: "Look it up" }] },
-    ];
+    const user: UIMessage = {
+      role: "user",
+      id: "u1",
+      parts: [{ type: "text", text: "Look it up" }],
+    };
+    const messages = [user];
     async function send() {
       const stream = await transport.sendMessages({
         chatId: "c",
@@ -213,7 +219,8 @@ describe("operation identity", () => {
     }
     const assistant = await send();
     if (!assistant) throw new Error("Missing assistant response");
-    assistant.id = "assistant-1";
+    expect(assistant.id).toBeTruthy();
+    expect(saved[0]?.id).toBe(assistant.id);
     const part = assistant.parts.find(
       (part) => "state" in part && part.state === "approval-requested",
     );
@@ -229,7 +236,24 @@ describe("operation identity", () => {
     ).toBe(true);
     await expect(send()).rejects.toThrow("CONTINUATION_FORBIDDEN");
     expect(execute).not.toHaveBeenCalled();
-    verified.push(...structuredClone(messages));
+    // Apply just the caller's decision to the approval saved by the server.
+    const pending = saved[0];
+    const original = pending?.parts.find(
+      (item) => "state" in item && item.state === "approval-requested",
+    );
+    if (
+      !pending ||
+      !original ||
+      !("state" in original) ||
+      original.state !== "approval-requested"
+    )
+      throw new Error("Missing stored approval");
+    expect(original.approval.id).toBe(part.approval.id);
+    Object.assign(original, {
+      state: "approval-responded",
+      approval: { id: original.approval.id, approved: true },
+    });
+    verified.push(user, pending);
     const answer = await send();
     expect(onError).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -237,7 +261,8 @@ describe("operation identity", () => {
         error: expect.objectContaining({ code: "CONTINUATION_FORBIDDEN" }),
       }),
     );
-    expect(answer).toBeDefined();
+    expect(answer?.id).toBe(assistant.id);
+    expect(saved[1]?.id).toBe(assistant.id);
     await expect(send()).rejects.toThrow("TURN_SETTLED");
     expect(execute).toHaveBeenCalledTimes(1);
     expect(await agents.usage.budget({ id: "user" })).toMatchObject({

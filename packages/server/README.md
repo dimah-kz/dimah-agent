@@ -39,7 +39,9 @@ check access before history preparation, plugin admission and tool setup.
 For example, `authorize: ({ trigger }) => trigger === "generate"` allows
 only jobs. A denial returns `403 AGENT_FORBIDDEN`.
 The agent's `maxOutputTokens` caps each step, even when `prepareStep`
-changes the model or requests a larger output.
+changes the model or requests a larger output. Use AI SDK `stopWhen`
+conditions to stop early, `toolCallConcurrency` to bound parallel tool
+execution and `maxRetries` to control provider retries.
 
 ## Stream a reply
 
@@ -55,7 +57,9 @@ Point `DefaultChatTransport` at `/api/agent/support`. The
 `useChat` page. Pass the target assistant ID to `regenerate({ messageId })`
 or supply a stable `body.operationId` for a regeneration. Tool continuations
 require [verified history](https://agent.dimah.dev/docs/handler) and an
-operation ID from the app.
+operation ID from the app. Set `chat.onEnd` to save the assistant message
+and its server-generated ID. `chat.sendSources` and `chat.sendReasoning`
+control the parts sent to the browser.
 
 ## Run a job
 
@@ -68,6 +72,11 @@ const { attemptId, text, usage } = await agents.api.generate({
   abortSignal: AbortSignal.timeout(20000),
 });
 ```
+
+For [structured results](https://agent.dimah.dev/docs/generate), pass an
+AI SDK `output` specification such as `Output.object({ schema })` in the
+job. Read the validated value from `result.output`. A parsing failure still
+settles reported usage.
 
 TypeScript infers job names from the agent keys and the job subject from
 `resolveSubject`. The [plugin factory](https://agent.dimah.dev/docs/plugins)

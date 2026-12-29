@@ -3,6 +3,8 @@ import {
   LoadAPIKeyError,
   LoadSettingError,
   NoSuchModelError,
+  NoObjectGeneratedError,
+  NoOutputGeneratedError,
   RetryError,
 } from "ai";
 import { AgentError, agentError, SERVER_ERROR_STATUS } from "../error";
@@ -19,7 +21,9 @@ export type ErrorPhase =
   | "policy"
   | "beforeProvider"
   | "prepareStep"
+  | "stopWhen"
   | "provider"
+  | "chatEnd"
   | "settle"
   | "release"
   | "abandon"
@@ -111,6 +115,18 @@ export class Attempt<Subject extends AgentSubject> {
           "The model is not configured correctly.",
         );
       }
+      if (
+        NoObjectGeneratedError.isInstance(cause) ||
+        NoOutputGeneratedError.isInstance(cause)
+      ) {
+        // The provider may already have billed this operation.
+        return new AgentError(
+          "PROVIDER_ERROR",
+          SERVER_ERROR_STATUS.PROVIDER_ERROR,
+          "The model did not return the requested output.",
+          { retryable: false },
+        );
+      }
       return new AgentError(
         "PROVIDER_ERROR",
         SERVER_ERROR_STATUS.PROVIDER_ERROR,
@@ -123,6 +139,7 @@ export class Attempt<Subject extends AgentSubject> {
     if (
       this.phase === "resolveContext" ||
       this.phase === "prepareStep" ||
+      this.phase === "stopWhen" ||
       this.phase === "authorize" ||
       this.phase === "prepareMessages" ||
       this.phase === "policy"

@@ -1,4 +1,4 @@
-import { MockLanguageModelV4 } from "ai/test";
+import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 
 const tokenUsage = {
   inputTokens: {
@@ -25,20 +25,17 @@ export function model(waitFor?: Promise<void>, usage: TokenUsage = tokenUsage) {
     doStream: async () => {
       await waitFor;
       return {
-        stream: new ReadableStream({
-          start(controller) {
-            controller.enqueue({ type: "stream-start", warnings: [] });
-            controller.enqueue({ type: "text-start", id: "t1" });
-            controller.enqueue({ type: "text-delta", id: "t1", delta: "ok" });
-            controller.enqueue({ type: "text-end", id: "t1" });
-            controller.enqueue({
-              type: "finish",
-              finishReason: { unified: "stop", raw: "stop" },
-              usage,
-            });
-            controller.close();
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          { type: "text-start", id: "t1" },
+          { type: "text-delta", id: "t1", delta: "ok" },
+          { type: "text-end", id: "t1" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
           },
-        }),
+        ]),
       };
     },
   });

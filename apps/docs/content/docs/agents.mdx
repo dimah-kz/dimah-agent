@@ -102,20 +102,25 @@ Create one `dimahAgent(options)` instance on the server.
 
 ## Agent options
 
-| Option            | Default  | Purpose                                                           |
-| ----------------- | -------- | ----------------------------------------------------------------- |
-| `model`           | Required | An AI SDK `LanguageModel`.                                        |
-| `authorize`       | Allow    | Decide whether this caller may start this agent.                  |
-| `instructions`    | Unset    | System instructions for the model.                                |
-| `maxSteps`        | `8`      | Maximum number of model steps in a turn.                          |
-| `maxOutputTokens` | Unset    | Ceiling per step. `prepareStep` can lower it.                     |
-| `timeoutMs`       | Unset    | Deadline in milliseconds for the whole model and tool loop.       |
-| `prepareMessages` | Unset    | Replace validated [chat history](/docs/handler) before admission. |
-| `connect`         | Unset    | Load [tools](/docs/tools) and an optional cleanup function.       |
-| `policy`          | No tools | Return the names the caller may use.                              |
-| `prepareStep`     | Unset    | Adjust an AI SDK step within the allowed tools.                   |
+| Option                | Default      | Purpose                                                                  |
+| --------------------- | ------------ | ------------------------------------------------------------------------ |
+| `model`               | Required     | An AI SDK `LanguageModel`.                                               |
+| `authorize`           | Allow        | Decide whether this caller may start this agent.                         |
+| `instructions`        | Unset        | System instructions for the model.                                       |
+| `maxSteps`            | `8`          | Maximum number of model steps in a turn.                                 |
+| `stopWhen`            | Unset        | [SDK conditions](/docs/tools) that can end the loop early.               |
+| `toolCallConcurrency` | SDK default  | Limit simultaneous tool executions within a step.                        |
+| `maxRetries`          | `2`          | SDK retries for a failed provider call. Use `0` to disable.              |
+| `chat`                | SDK defaults | [Save the assistant response and control streamed parts](/docs/handler). |
+| `maxOutputTokens`     | Unset        | Ceiling per step. `prepareStep` can lower it.                            |
+| `timeoutMs`           | Unset        | Deadline in milliseconds for the whole model and tool loop.              |
+| `prepareMessages`     | Unset        | Replace validated [chat history](/docs/handler) before admission.        |
+| `connect`             | Unset        | Load [tools](/docs/tools) and an optional cleanup function.              |
+| `policy`              | No tools     | Return the names the caller may use.                                     |
+| `prepareStep`         | Unset        | Adjust an AI SDK step within the allowed tools.                          |
 
-All three limits take positive integers. The largest timeout is 2,147,483,647 ms.
+Use positive integers for step, output, concurrency and timeout limits.
+`maxRetries` accepts nonnegative integers. The largest timeout is 2,147,483,647 ms.
 The deadline starts immediately before the AI SDK call. It combines with the
 request or job signal. Providers and tools must honor cancellation. Tool
 connection setup and settlement run outside this deadline.

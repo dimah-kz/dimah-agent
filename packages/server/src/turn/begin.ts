@@ -1,15 +1,15 @@
 import {
-  convertToModelMessages,
-  createUIMessageStreamResponse,
   generateText,
   isStepCount,
   streamText,
-  toUIMessageStream,
+  type InferGenerateOutput,
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
+  type OutputInterface,
   type PrepareStepFunction,
   type StepResult,
+  type StopCondition,
   type ToolSet,
   type UIMessage,
 } from "ai";
@@ -22,7 +22,8 @@ import type {
 } from "../plugin/types";
 import type { Attempt } from "./attempt";
 import { agentError } from "../error";
-import { prepareChat, type PrepareMessages } from "./messages";
+import { chatPrompt, prepareChat, type PrepareMessages } from "./messages";
+import { chatResponse, type AgentChatOptions } from "./chat";
 import { finishHooks } from "./hooks";
 import { filterTools, wrapPrepareStep } from "./tools";
 
@@ -34,6 +35,14 @@ export interface AgentDefinition<
   instructions?: string;
   /** Tool-loop ceiling. Defaults to 8. The AI SDK default stops after one step. */
   maxSteps?: number;
+  /** Additional SDK stop conditions. The step ceiling always applies. */
+  stopWhen?: StopCondition<ToolSet> | readonly StopCondition<ToolSet>[];
+  /** Provider retries per model call. The SDK defaults to two. */
+  maxRetries?: number;
+  /** Maximum concurrent tool executions within an SDK step. */
+  toolCallConcurrency?: number;
+  /** Controls the UI stream and optional server-side message persistence. */
+  chat?: AgentChatOptions<Subject, Context>;
   /** Per model step, across both entry points. */
   maxOutputTokens?: number;
   /** Cooperative deadline across the model call and its tool loop. */
@@ -89,28 +98,39 @@ interface StreamInput {
   trigger: Exclude<TurnTrigger, "generate">;
 }
 
-interface GenerateInput {
+interface GenerateInput<
+  Spec extends OutputInterface | undefined = OutputInterface | undefined,
+> {
   mode: "generate";
   request?: never;
   prompt: string | ModelMessage[];
+  output?: Spec;
   trigger: "generate";
 }
 
-export interface GenerateOutcome {
+export type GenerateOutcome<
+  Spec extends OutputInterface | undefined = undefined,
+> = {
   attemptId: string;
   text: string;
   usage: LanguageModelUsage;
-}
+} & (Spec extends OutputInterface
+  ? { output: InferGenerateOutput<Spec> }
+  : unknown);
 
 export function begin<Subject extends AgentSubject, Context>(
   input: BeginInput<Subject, Context> & StreamInput,
 ): Promise<Response>;
-export function begin<Subject extends AgentSubject, Context>(
-  input: BeginInput<Subject, Context> & GenerateInput,
-): Promise<GenerateOutcome>;
+export function begin<
+  Subject extends AgentSubject,
+  Context,
+  Spec extends OutputInterface | undefined,
+>(
+  input: BeginInput<Subject, Context> & GenerateInput<Spec>,
+): Promise<GenerateOutcome<Spec>>;
 export async function begin<Subject extends AgentSubject, Context>(
   input: BeginInput<Subject, Context> & (StreamInput | GenerateInput),
-): Promise<Response | GenerateOutcome> {
+): Promise<Response | GenerateOutcome<OutputInterface | undefined>> {
   const { agent, attempt } = input;
   const { model } = agent;
   let ctx: TurnContext<Subject, Context> = {
@@ -238,7 +258,11 @@ export async function begin<Subject extends AgentSubject, Context>(
       input.mode === "generate"
         ? { prompt: input.prompt }
         : {
-            messages: await convertToModelMessages(messages ?? input.messages),
+            messages: await chatPrompt(
+              messages ?? input.messages,
+              tools,
+              input.trigger,
+            ),
           };
 
     attempt.phase = "beforeProvider";
@@ -265,6 +289,23 @@ export async function begin<Subject extends AgentSubject, Context>(
       agent.prepareStep,
       agent.maxOutputTokens,
     );
+    const stopWhen: StopCondition<ToolSet>[] = [
+      isStepCount(agent.maxSteps ?? 8),
+    ];
+    const conditions =
+      typeof agent.stopWhen === "function"
+        ? [agent.stopWhen]
+        : (agent.stopWhen ?? []);
+    for (const condition of conditions) {
+      stopWhen.push(async (options) => {
+        try {
+          return await condition(options);
+        } catch (error) {
+          attempt.phase = "stopWhen";
+          throw error;
+        }
+      });
+    }
     const settings = {
       ...prompt,
       model,
@@ -283,7 +324,9 @@ export async function begin<Subject extends AgentSubject, Context>(
           throw error;
         }
       },
-      stopWhen: isStepCount(agent.maxSteps ?? 8),
+      stopWhen,
+      maxRetries: agent.maxRetries,
+      toolCallConcurrency: agent.toolCallConcurrency,
       maxOutputTokens: agent.maxOutputTokens,
       abortSignal: attempt.signal,
       onStepEnd: ({ stepNumber, model, usage }: StepResult<ToolSet>) => {
@@ -297,26 +340,29 @@ export async function begin<Subject extends AgentSubject, Context>(
     };
     attempt.phase = "provider";
     if (input.mode === "generate") {
-      const result = await generateText(settings);
+      const result = await generateText({ ...settings, output: input.output });
       await finish(result.usage, true);
-      return { attemptId: attempt.id, text: result.text, usage: result.usage };
+      // Only read the SDK's output getter when requested. A tool-only
+      // response without a final text step may legitimately have no output.
+      return {
+        attemptId: attempt.id,
+        text: result.text,
+        usage: result.usage,
+        ...(input.output && { output: result.output }),
+      };
     }
 
     let reported = false;
     const reportStreamFailure = (error: unknown) => {
-      if (!reported)
-        attempt.report(
-          error,
-          attempt.phase === "prepareStep" ? "prepareStep" : "provider",
-        );
+      if (!reported) attempt.report(error);
       reported = true;
     };
     const result = streamText({
       ...settings,
       onEnd: (event) => {
-        // A failing prepareStep can end a stream with the previous step's
-        // finish reason and empty totals. Keep the work already reported.
-        if (event.finishReason === "error" || attempt.phase === "prepareStep") {
+        // A failing loop callback can leave the previous step's finish
+        // reason and empty totals. Keep the work already reported.
+        if (event.finishReason === "error" || attempt.phase !== "provider") {
           return finish(usageFromSteps(completed));
         }
         return finish(event.usage);
@@ -330,21 +376,16 @@ export async function begin<Subject extends AgentSubject, Context>(
       onStepError: ({ error }) => reportStreamFailure(error),
     });
 
-    const response = createUIMessageStreamResponse({
-      stream: toUIMessageStream({
-        stream: result.stream,
-        redactToolErrors: true,
-        onError: () => "The turn failed.",
-      }),
-      headers: { "x-dimah-attempt-id": attempt.id },
+    return chatResponse({
+      result,
+      tools,
+      chat: agent.chat,
+      ctx,
+      messages: messages ?? input.messages,
+      attempt,
+      reportStreamFailure,
+      onDrained: () => finish(usageFromSteps(completed)),
     });
-    // Keep consuming if the HTTP reader disconnects. An empty or failed
-    // stream can close without either onEnd or onAbort.
-    void Promise.resolve(result.consumeStream({ onError: reportStreamFailure }))
-      .catch(reportStreamFailure)
-      .then(() => finish(usageFromSteps(completed)))
-      .catch(reportStreamFailure);
-    return response;
   } catch (error) {
     await finish(usageFromSteps(completed));
     throw error;
