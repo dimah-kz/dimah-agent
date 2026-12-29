@@ -1,6 +1,6 @@
 {
   "name": "@dimah-agent/server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Server backend for named agents: one instance, an HTTP handler, and in-process calls. The model, the tools, and whether a turn starts stay on the server.",
   "keywords": [
     "ai",
