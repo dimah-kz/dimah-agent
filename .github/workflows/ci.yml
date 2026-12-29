@@ -53,6 +53,23 @@ jobs:
         env:
           DIMAH_AGENT_TEST_POSTGRES_URL: postgresql://postgres:usage_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
 
+      # Rehearse the version half of `tegami ci` without a token or a publish fallback.
+      - name: Draft pending changes over the previous publish lock
+        if: hashFiles('.tegami/*.md') != ''
+        env:
+          RELEASE_BRANCH: main
+        run: |
+          previous=$(jq -er .version packages/server/package.json)
+          pnpm tegami version --no-checks
+          version=$(jq -er .version packages/server/package.json)
+          test -s .tegami/publish-lock.yaml
+          if compgen -G '.tegami/*.md' >/dev/null || [[ "$version" == "$previous" ]]; then
+            echo "::error::Tegami must consume all pending entries and bump the release group."
+            exit 1
+          fi
+          test "$version" = "$(jq -er .version packages/usage/package.json)"
+          test "$version" = "$(jq -er '.peerDependencies["@dimah-agent/server"]' packages/usage/package.json)"
+
       - name: Validate release plan
         if: hashFiles('.tegami/publish-lock.yaml') != ''
         run: pnpm tegami publish --dry-run

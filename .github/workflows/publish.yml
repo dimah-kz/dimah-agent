@@ -5,17 +5,6 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Exact version in both package manifests
-        type: string
-        required: true
-      dry_run:
-        description: Validate without publishing to npm
-        type: boolean
-        default: true
-        required: true
 
 concurrency:
   group: release-main
@@ -30,10 +19,9 @@ env:
 
 jobs:
   version:
-    name: Prepare version pull request
+    name: Check for changes and prepare the version PR
     if: >-
       github.repository == 'dimah-kz/dimah-agent' &&
-      github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -41,6 +29,8 @@ jobs:
       github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      phase: ${{ steps.plan.outputs.phase }}
     permissions:
       contents: write
       pull-requests: write
@@ -51,83 +41,66 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Decide on the checked-out commit, before Tegami consumes any entries.
+      - name: Select the release step
+        id: plan
+        run: |
+          if compgen -G '.tegami/*.md' >/dev/null; then
+            echo "phase=version" >> "$GITHUB_OUTPUT"
+          elif test -s .tegami/publish-lock.yaml; then
+            echo "phase=publish" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: ./.github/actions/setup
-        if: hashFiles('.tegami/*.md') != ''
+        if: steps.plan.outputs.phase == 'version'
         with:
           turbo-cache: "false"
 
       - name: Open or update the version PR
-        if: hashFiles('.tegami/*.md') != ''
-        run: pnpm tegami version
+        if: steps.plan.outputs.phase == 'version'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-
-  validate:
-    name: Verify release
-    if: >-
-      github.repository == 'dimah-kz/dimah-agent' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Require successful push CI for the selected main commit
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          status=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].conclusion')
-          test "$status" = success
+          pnpm tegami ci
 
-      - uses: ./.github/actions/setup
-        with:
-          turbo-cache: "false"
-
-      - name: Require a versioned release with no pending changes
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          test -s .tegami/publish-lock.yaml
-          if compgen -G '.tegami/*.md' >/dev/null; then
-            echo "::error::Merge the pending version PR before publishing."
+          head=$(git rev-parse HEAD)
+          pr_head=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:tegami-version-packages-main" \
+            --jq '.[0].head.sha')
+          if [[ "$head" == "$GITHUB_SHA" || "$head" != "$pr_head" ]]; then
+            echo "::error::Tegami did not open or update a version PR for this commit."
             exit 1
           fi
-          test "$VERSION" != "0.0.0"
-          for package in server usage; do
-            test "$(jq -r .version "packages/$package/package.json")" = "$VERSION"
-          done
-      - run: pnpm check-packages
-      - run: pnpm tegami publish --dry-run
 
   publish:
     name: Publish to npm
-    needs: validate
-    if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && github.ref == 'refs/heads/main'
+    needs: version
+    if: needs.version.outputs.phase == 'publish'
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
       - uses: ./.github/actions/setup
         with:
           turbo-cache: "false"
+
       - name: Publish the verified commit with npm trusted publishing
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(jq -er .version packages/server/package.json)
+          test "$version" != "0.0.0"
+          test "$version" = "$(jq -er .version packages/usage/package.json)"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          pnpm tegami publish
+          pnpm tegami ci
