@@ -38,4 +38,11 @@ export function assertTurnIds(ctx: TurnContext): void {
       "A valid user message id or idempotency key is required.",
     );
   }
+  if (!isUsageId(ctx.operationId)) {
+    throw new AgentError(
+      "OPERATION_ID_REQUIRED",
+      SERVER_ERROR_STATUS.OPERATION_ID_REQUIRED,
+      "A valid operation ID is required.",
+    );
+  }
 }

@@ -1,6 +1,5 @@
 import {
   convertToModelMessages,
-  validateUIMessages,
   createUIMessageStreamResponse,
   generateText,
   isStepCount,
@@ -23,10 +22,14 @@ import type {
 } from "../plugin/types";
 import type { Attempt } from "./attempt";
 import { agentError } from "../error";
+import { prepareChat, type PrepareMessages } from "./messages";
 import { finishHooks } from "./hooks";
 import { filterTools, wrapPrepareStep } from "./tools";
 
-export interface AgentDefinition<Subject extends AgentSubject = AgentSubject> {
+export interface AgentDefinition<
+  Subject extends AgentSubject = AgentSubject,
+  Context = undefined,
+> {
   model: LanguageModel;
   instructions?: string;
   /** Tool-loop ceiling. Defaults to 8. The AI SDK default stops after one step. */
@@ -38,25 +41,22 @@ export interface AgentDefinition<Subject extends AgentSubject = AgentSubject> {
   /** Check access before preparing history, reserving credits or opening tools. */
   authorize?: (ctx: {
     subject: Subject;
+    context: Context;
     agent: string;
     trigger: TurnTrigger;
     request?: Request;
   }) => boolean | Promise<boolean>;
   /** Chat only. Return trusted history ending in the same user turn. */
-  prepareMessages?: (ctx: {
-    messages: UIMessage[];
-    subject: Subject;
-    agent: string;
-    request: Request;
-    trigger: StreamInput["trigger"];
-  }) => UIMessage[] | Promise<UIMessage[]>;
+  prepareMessages?: PrepareMessages<Subject, Context>;
   connect?: (ctx: {
     subject: Subject;
+    context: Context;
     agent: string;
     request?: Request;
   }) => Promise<AgentConnection> | AgentConnection;
   policy?: (ctx: {
     subject: Subject;
+    context: Context;
     agent: string;
   }) => Promise<AgentPolicy> | AgentPolicy;
   prepareStep?: PrepareStepFunction<ToolSet>;
@@ -71,12 +71,14 @@ export interface AgentPolicy {
   tools: readonly string[];
 }
 
-interface BeginInput<Subject extends AgentSubject> {
+interface BeginInput<Subject extends AgentSubject, Context> {
   attempt: Attempt<Subject>;
   subject: Subject;
   agentName: string;
-  agent: AgentDefinition<Subject>;
-  plugins: readonly AgentPlugin<Subject>[];
+  context: Context;
+  operationId: string;
+  agent: AgentDefinition<Subject, Context>;
+  plugins: readonly AgentPlugin<Subject, Context>[];
   userMessageId: string;
 }
 
@@ -100,19 +102,22 @@ export interface GenerateOutcome {
   usage: LanguageModelUsage;
 }
 
-export function begin<Subject extends AgentSubject>(
-  input: BeginInput<Subject> & StreamInput,
+export function begin<Subject extends AgentSubject, Context>(
+  input: BeginInput<Subject, Context> & StreamInput,
 ): Promise<Response>;
-export function begin<Subject extends AgentSubject>(
-  input: BeginInput<Subject> & GenerateInput,
+export function begin<Subject extends AgentSubject, Context>(
+  input: BeginInput<Subject, Context> & GenerateInput,
 ): Promise<GenerateOutcome>;
-export async function begin<Subject extends AgentSubject>(
-  input: BeginInput<Subject> & (StreamInput | GenerateInput),
+export async function begin<Subject extends AgentSubject, Context>(
+  input: BeginInput<Subject, Context> & (StreamInput | GenerateInput),
 ): Promise<Response | GenerateOutcome> {
   const { agent, attempt } = input;
   const { model } = agent;
-  const ctx: TurnContext<Subject> = {
+  let ctx: TurnContext<Subject, Context> = {
     attemptId: attempt.id,
+    source: input.mode === "generate" ? "job" : "chat",
+    operationId: input.operationId,
+    context: input.context,
     subject: input.subject,
     agent: input.agentName,
     modelId: typeof model === "string" ? model : model.modelId,
@@ -122,7 +127,7 @@ export async function begin<Subject extends AgentSubject>(
     request: input.request,
   };
 
-  const admitted: AgentPlugin<Subject>[] = [];
+  const admitted: AgentPlugin<Subject, Context>[] = [];
   const completed: StepUsage[] = [];
   let started = false;
   let connection: AgentConnection | undefined;
@@ -168,6 +173,7 @@ export async function begin<Subject extends AgentSubject>(
       attempt.phase = "authorize";
       const allowed: unknown = await agent.authorize({
         subject: input.subject,
+        context: input.context,
         agent: input.agentName,
         trigger: input.trigger,
         request: input.request,
@@ -177,26 +183,24 @@ export async function begin<Subject extends AgentSubject>(
       }
       attempt.signal?.throwIfAborted();
     }
-    let messages = input.mode === "stream" ? input.messages : undefined;
-    if (input.mode === "stream" && agent.prepareMessages) {
+    let messages: UIMessage[] | undefined;
+    if (input.mode === "stream") {
       attempt.phase = "prepareMessages";
-      const prepared = await agent.prepareMessages({
-        messages: input.messages,
-        subject: input.subject,
-        agent: input.agentName,
-        request: input.request,
-        trigger: input.trigger,
-      });
-      messages = await validateUIMessages({ messages: prepared });
-      if (
-        messages.findLast(({ role }) => role === "user")?.id !==
-        input.userMessageId
-      ) {
-        throw agentError(
-          "CONFIGURATION_ERROR",
-          "Prepared messages must preserve the user message ID.",
-        );
-      }
+      const chat = await prepareChat(
+        {
+          messages: input.messages,
+          subject: input.subject,
+          context: input.context,
+          agent: input.agentName,
+          request: input.request,
+          trigger: input.trigger,
+        },
+        agent.prepareMessages,
+        input.userMessageId,
+        input.operationId,
+      );
+      messages = chat.messages;
+      ctx = { ...ctx, operationId: chat.operationId };
     }
 
     attempt.phase = "admit";
@@ -213,6 +217,7 @@ export async function begin<Subject extends AgentSubject>(
     connection = agent.connect
       ? await agent.connect({
           subject: input.subject,
+          context: input.context,
           agent: input.agentName,
           request: input.request,
         })
@@ -222,6 +227,7 @@ export async function begin<Subject extends AgentSubject>(
     const policy = agent.policy
       ? await agent.policy({
           subject: input.subject,
+          context: input.context,
           agent: input.agentName,
         })
       : { tools: [] };
@@ -249,6 +255,16 @@ export async function begin<Subject extends AgentSubject>(
         ? AbortSignal.any([attempt.signal, timeout])
         : timeout;
     }
+    // The SDK may fail during preparation before invoking any provider.
+    // Approved tool executions may start even earlier than the first model call.
+    const markStarted = () => {
+      started = true;
+    };
+    const prepareStep = wrapPrepareStep(
+      allow,
+      agent.prepareStep,
+      agent.maxOutputTokens,
+    );
     const settings = {
       ...prompt,
       model,
@@ -257,11 +273,16 @@ export async function begin<Subject extends AgentSubject>(
       allowSystemInMessages: input.mode === "stream" && !!agent.prepareMessages,
       tools,
       activeTools: allow,
-      prepareStep: wrapPrepareStep(
-        allow,
-        agent.prepareStep,
-        agent.maxOutputTokens,
-      ),
+      onLanguageModelCallStart: markStarted,
+      onToolExecutionStart: markStarted,
+      prepareStep: async (options: Parameters<typeof prepareStep>[0]) => {
+        try {
+          return await prepareStep(options);
+        } catch (error) {
+          attempt.phase = "prepareStep";
+          throw error;
+        }
+      },
       stopWhen: isStepCount(agent.maxSteps ?? 8),
       maxOutputTokens: agent.maxOutputTokens,
       abortSignal: attempt.signal,
@@ -275,7 +296,6 @@ export async function begin<Subject extends AgentSubject>(
       },
     };
     attempt.phase = "provider";
-    started = true;
     if (input.mode === "generate") {
       const result = await generateText(settings);
       await finish(result.usage, true);
@@ -284,17 +304,23 @@ export async function begin<Subject extends AgentSubject>(
 
     let reported = false;
     const reportStreamFailure = (error: unknown) => {
-      if (!reported) attempt.report(error, "provider");
+      if (!reported)
+        attempt.report(
+          error,
+          attempt.phase === "prepareStep" ? "prepareStep" : "provider",
+        );
       reported = true;
     };
     const result = streamText({
       ...settings,
-      onEnd: (event) =>
-        finish(
-          event.finishReason === "error"
-            ? usageFromSteps(completed)
-            : event.usage,
-        ),
+      onEnd: (event) => {
+        // A failing prepareStep can end a stream with the previous step's
+        // finish reason and empty totals. Keep the work already reported.
+        if (event.finishReason === "error" || attempt.phase === "prepareStep") {
+          return finish(usageFromSteps(completed));
+        }
+        return finish(event.usage);
+      },
       onAbort: (event) => {
         reportStreamFailure(event.reason);
         return finish(usageFromSteps(completed));

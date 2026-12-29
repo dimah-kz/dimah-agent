@@ -12,5 +12,21 @@ export interface PrismaConfig {
 /** `AgentUsage.client(prismaAdapter({ prisma, provider: "postgresql" }))`. */
 export function prismaAdapter(options: PrismaConfig): FumaDBAdapter {
   assertProvider(options.provider);
-  return createPrismaAdapter(options);
+  const adapter = createPrismaAdapter(options);
+  return {
+    ...adapter,
+    async getSchemaVersion() {
+      const prisma = options.prisma as {
+        private_dimah_agent_usage_settings: {
+          findUnique(query: {
+            where: { key: string };
+          }): Promise<{ value: string } | null>;
+        };
+      };
+      const stored = await prisma.private_dimah_agent_usage_settings.findUnique(
+        { where: { key: "version" } },
+      );
+      return stored ? stored.value : adapter.getSchemaVersion.call(this);
+    },
+  };
 }

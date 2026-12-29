@@ -1,4 +1,4 @@
-import type { AgentUsageClient } from "../fuma-db";
+import type { UsageOrm as Orm } from "../fuma-db";
 import { asNumber, usageError } from "./credits";
 import {
   historyApi,
@@ -6,9 +6,7 @@ import {
   type HoldSnapshot,
   type HoldStatus,
 } from "./history";
-import type { BudgetQuote, UsageMetadata } from "./ledger";
-
-type Orm = ReturnType<AgentUsageClient["orm"]>;
+import { sourceFor, type BudgetQuote, type UsageMetadata } from "./ledger";
 
 function nullable(value: bigint | null) {
   return value == null ? null : asNumber(value);
@@ -151,12 +149,23 @@ export function fumaHistory(
           const budgets = byHold.get(hold.id);
           if (!budgets || budgets.length !== hold.budgetCount)
             throw usageError("STORE_UNAVAILABLE");
+          const trigger = hold.trigger;
+          if (
+            (trigger !== "generate" &&
+              trigger !== "submit-message" &&
+              trigger !== "regenerate-message" &&
+              trigger !== "continue") ||
+            hold.source !== sourceFor(trigger)
+          )
+            throw usageError("STORE_UNAVAILABLE");
           return {
             id: hold.id,
             agent: hold.agent,
             subjectId: hold.subjectId,
             userMessageId: hold.userMessageId,
-            trigger: hold.trigger as HoldSnapshot["trigger"],
+            trigger,
+            operationId: hold.operationId,
+            source: sourceFor(trigger),
             provider: hold.provider,
             modelId: hold.modelId,
             pricingVersion: hold.pricingVersion,
@@ -195,7 +204,15 @@ export function fumaHistory(
       return withStore((db) =>
         db.transaction(async (tx) => {
           const holds = await tx.findMany("usageHold", {
-            select: ["id", "subjectId", "agent", "userMessageId", "status"],
+            select: [
+              "id",
+              "subjectId",
+              "agent",
+              "userMessageId",
+              "trigger",
+              "operationId",
+              "status",
+            ],
             where: (b) =>
               b.and(
                 b.isNull("active"),
@@ -208,7 +225,15 @@ export function fumaHistory(
           // Always delete in the same order across overlapping cleanup jobs.
           holds.sort((a, b) => (a.id < b.id ? -1 : 1));
           let count = 0;
-          for (const { id, subjectId, agent, userMessageId, status } of holds) {
+          for (const {
+            id,
+            subjectId,
+            agent,
+            userMessageId,
+            trigger,
+            operationId,
+            status,
+          } of holds) {
             await tx.deleteMany("usageHoldBudget", {
               where: (b) => b("holdId", "=", id),
             });
@@ -230,7 +255,8 @@ export function fumaHistory(
                 b.and(
                   b("subjectId", "=", subjectId),
                   b("agent", "=", agent),
-                  b("userMessageId", "=", userMessageId),
+                  b("trigger", "=", trigger),
+                  b("operationId", "=", operationId),
                 ),
             });
             if (!existing)
@@ -239,6 +265,8 @@ export function fumaHistory(
                 subjectId,
                 agent,
                 userMessageId,
+                trigger,
+                operationId,
               });
           }
           return count;

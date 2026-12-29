@@ -44,8 +44,9 @@ Metadata keys and values follow the same string rules as budget IDs.
 Use references such as job or project IDs. Keep credentials, prompts, and
 personal details out of metadata.
 
-Both callbacks receive `subject`, `agent`, `userMessageId`, `trigger`,
-`attemptId`, `modelId` and `provider`. A string model has no explicit
+Both callbacks receive `subject`, [trusted context](/docs/agents) as `context`,
+`agent`, `source`, `userMessageId`, `operationId`, `trigger`, `attemptId`,
+`modelId` and `provider`. A string model has no explicit
 provider. The ledger records the model configured at admission. Use `steps`
 at settlement to price changes made by `prepareStep`.
 

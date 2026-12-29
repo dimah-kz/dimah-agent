@@ -1,10 +1,10 @@
 import { dimahAgent } from "@dimah-agent/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { USAGE_SCHEMA_VERSION } from "../fuma-db";
 import { createFumaLedger } from "../store/fuma-ledger";
 import { model, request, unreportedModel } from "../test/chat";
 import { testDatabases } from "../test/databases";
-import { usage } from "./usage";
+import { usage, type UsageOptions } from "./usage";
 
 describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
   let close: (() => Promise<void>) | undefined;
@@ -12,6 +12,75 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
   afterEach(async () => {
     await close?.();
     close = undefined;
+  });
+
+  it("recovers a failed price calculation once in a new server instance", async () => {
+    const database = await databaseFactory.create();
+    close = database.close;
+    const provider = model();
+    const save = vi.fn<NonNullable<UsageOptions["onSettlementFailure"]>>();
+    function server() {
+      return dimahAgent({
+        resolveSubject: () => ({ id: "arya" }),
+        agents: { support: { model: provider } },
+        plugins: [
+          usage({
+            client: database.client,
+            quote: () => ({
+              hold: 80,
+              budgets: [
+                { id: "user", limit: 100 },
+                { id: "team", limit: 100 },
+              ],
+              pricingVersion: "v2",
+            }),
+            canReadBudget: () => false,
+            toCredits: () => {
+              throw new Error("rates offline");
+            },
+            onSettlementFailure: save,
+          }),
+        ],
+      });
+    }
+    const job = {
+      agent: "support" as const,
+      subject: { id: "arya" },
+      prompt: "hi",
+      idempotencyKey: "pricing",
+    };
+    await expect(server().api.generate(job)).rejects.toMatchObject({
+      code: "SETTLEMENT_FAILED",
+    });
+    const event = save.mock.calls[0]?.[0];
+    if (!event) throw new Error("Expected settlement data");
+    expect(event.pricingVersion).toBe("v2");
+    expect(event.steps).toHaveLength(1);
+    expect(event.recovery.credits).toBeUndefined();
+    const input = { ...event.recovery, credits: 9 };
+    const agents = server();
+    expect(
+      await agents.usage.recoverSettlement({ ...input, id: "unknown" }),
+    ).toEqual({ status: "not-liable" });
+    const outcomes = await Promise.all([
+      agents.usage.recoverSettlement(input),
+      agents.usage.recoverSettlement(input),
+    ]);
+    expect(outcomes.map((result) => result.status).sort()).toEqual([
+      "already-settled",
+      "settled",
+    ]);
+    expect(await agents.usage.getHold({ id: input.id })).toMatchObject({
+      settledCredits: 9,
+      inputTokens: 4,
+      outputTokens: 1,
+    });
+    await expect(agents.api.generate(job)).rejects.toMatchObject({
+      code: "TURN_SETTLED",
+    });
+    for (const id of ["user", "team"])
+      expect(await agents.usage.budget({ id })).toMatchObject({ used: 9 });
+    expect(provider.doGenerateCalls).toHaveLength(1);
   });
 
   it("settles an unreported success at the hold and preserves null counts", async () => {
@@ -148,9 +217,30 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
     );
     expect(regenerated.status).toBe(200);
     await regenerated.text();
+    const duplicate = await agents.handler(
+      request("same-user", "regenerate-message"),
+    );
+    expect(await duplicate.json()).toMatchObject({ code: "TURN_SETTLED" });
+    const job = await agents.api.generate({
+      agent: "support",
+      subject: { id: "arya" },
+      idempotencyKey: "same-user",
+      prompt: "independent",
+    });
+    expect(await agents.usage.getHold({ id: job.attemptId })).toMatchObject({
+      source: "job",
+      operationId: "same-user",
+    });
+    expect(
+      await agents.usage.pruneHistory({ before: new Date(Date.now() + 1000) }),
+    ).toEqual({ pruned: 3 });
+    const afterPrune = await agents.handler(
+      request("same-user", "regenerate-message"),
+    );
+    expect(await afterPrune.json()).toMatchObject({ code: "TURN_SETTLED" });
     await expect(
       agents.usage.budget({ id: "arya:month" }),
-    ).resolves.toMatchObject({ used: 16 });
+    ).resolves.toMatchObject({ used: 24 });
   });
 
   it("refuses a second submit while the first hold is still open", async () => {
@@ -269,6 +359,7 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "pending-expired",
+      operationId: "pending-expired",
       holdId: "pending-expired",
       trigger: "submit-message",
       quote: { hold: 20, budgets: [{ id: "arya:month", limit: 100 }] },
@@ -279,6 +370,7 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "liable-expired",
+      operationId: "liable-expired",
       holdId: "liable-expired",
       trigger: "submit-message",
       quote: { hold: 20, budgets: [{ id: "arya:month", limit: 100 }] },

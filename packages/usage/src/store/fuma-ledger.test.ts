@@ -24,6 +24,7 @@ it("cleans up multiple batches without skipping rows or releasing future holds",
         subjectId: "arya",
         agent: "support",
         userMessageId: String(i),
+        operationId: String(i),
         trigger: "generate",
         quote: { hold: 1, budgets: [{ id: "batch", limit: 102 }] },
         now,
@@ -100,6 +101,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "multi",
+      operationId: "multi",
       trigger: "generate" as const,
       now: new Date(),
       pendingTtlMs: 60_000,
@@ -110,6 +112,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       ...turn,
       holdId: "seed",
       userMessageId: "seed",
+      operationId: "seed",
       quote: { hold: 60, budgets: [last] },
     });
     await expect(
@@ -134,6 +137,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "once",
+      operationId: "once",
       holdId: "once",
       trigger: "generate" as const,
       quote,
@@ -155,7 +159,11 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
         inputTokens: 10,
         outputTokens: 5,
       });
-    await Promise.all([settle(), settle()]);
+    const settled = await Promise.all([settle(), settle()]);
+    expect(settled.map((row) => row.status).sort()).toEqual([
+      "already-settled",
+      "settled",
+    ]);
     expect(await ledger.budget("arya:2026-12")).toMatchObject({ used: 60 });
   });
 
@@ -167,6 +175,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "retry",
+      operationId: "retry",
       holdId: "old",
       trigger: "generate" as const,
       quote,
@@ -185,13 +194,14 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
     });
     await ledger.release(old);
     await ledger.markLiable(retry, 60_000);
-    await ledger.settle({
+    const late = await ledger.settle({
       ...old,
       credits: 5,
       inputTokens: 2,
       outputTokens: 3,
     });
     expect(await ledger.budget("arya:2026-12")).toMatchObject({ used: 80 });
+    expect(late).toEqual({ status: "expired" });
     // A later hook denies this attempt before the provider starts.
     await ledger.release(retry);
     expect(await ledger.budget("arya:2026-12")).toMatchObject({ used: 0 });
@@ -206,6 +216,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
         subjectId: "arya",
         agent: "support",
         userMessageId: messageId,
+        operationId: messageId,
         holdId: messageId,
         trigger: "submit-message",
         quote,
@@ -232,6 +243,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
         subjectId: "arya",
         agent: "support",
         userMessageId: messageId,
+        operationId: messageId,
         holdId: messageId,
         trigger: "submit-message",
         quote,
@@ -264,6 +276,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
           subjectId: "arya",
           agent: "support",
           userMessageId,
+          operationId: userMessageId,
           holdId: userMessageId,
           trigger: "generate",
           quote: { ...quote, hold: 50 },
@@ -287,6 +300,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "msg-1",
+      operationId: "msg-1",
       holdId: "msg-1",
       trigger: "submit-message" as const,
       quote,
@@ -304,6 +318,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       ...turn,
       holdId: "msg-2",
       trigger: "regenerate-message",
+      operationId: "regen",
       quote: { hold: 80, budgets: [{ id: "arya:2026-12", limit: 200 }] },
     });
     expect(
@@ -339,6 +354,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "multi",
+      operationId: "multi",
       holdId: "multi",
       trigger: "generate" as const,
       now: new Date(),
@@ -393,6 +409,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
       subjectId: "arya",
       agent: "support",
       userMessageId: "overflow",
+      operationId: "overflow",
       holdId: "overflow",
       trigger: "generate" as const,
       now: new Date(),
@@ -403,6 +420,7 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
     await ledger.admit({
       ...turn,
       userMessageId: "seed",
+      operationId: "seed",
       holdId: "seed",
       quote: { hold: Number.MAX_SAFE_INTEGER - 1, budgets: [last] },
     });

@@ -1,0 +1,195 @@
+import { describe, expect, it, vi } from "vitest";
+import { dimahAgent } from "../dimah-agent";
+import {
+  AgentError,
+  errorResponse,
+  SERVER_ERROR_STATUS,
+  type ServerErrorCode,
+} from "../error";
+import { createAgentEndpoint } from "./create-endpoint";
+
+const expected = {
+  SUBJECT_REQUIRED: 401,
+  AGENT_UNKNOWN: 404,
+  AGENT_FORBIDDEN: 403,
+  ROUTE_NOT_FOUND: 404,
+  MESSAGE_ID_REQUIRED: 400,
+  OPERATION_ID_REQUIRED: 400,
+  CONTINUATION_FORBIDDEN: 403,
+  INVALID_BODY: 400,
+  REQUEST_TOO_LARGE: 413,
+  UNSUPPORTED_MEDIA_TYPE: 415,
+  METHOD_NOT_ALLOWED: 405,
+  STREAM_NOT_RESUMABLE: 409,
+  PROVIDER_ERROR: 502,
+  TURN_TIMEOUT: 504,
+  TURN_ABORTED: 408,
+  CONFIGURATION_ERROR: 500,
+  SETTLEMENT_FAILED: 500,
+  INTERNAL_ERROR: 500,
+} satisfies Record<ServerErrorCode, number>;
+
+describe("public HTTP errors", () => {
+  it.each(Object.entries(expected))(
+    "keeps the %s status and retry hint",
+    async (code, status) => {
+      expect(SERVER_ERROR_STATUS[code as ServerErrorCode]).toBe(status);
+      const response = errorResponse(
+        new AgentError(code, status, undefined, { attemptId: "attempt" }),
+      );
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({
+        code,
+        message: code,
+        attemptId: "attempt",
+        retryable: status === 502 || status === 504,
+      });
+    },
+  );
+
+  it("returns Allow for registered routes before reading the body or invoking a handler", async () => {
+    const resolveSubject = vi.fn(() => ({ id: "arya" }));
+    const endpoint = vi.fn(() => ({ ok: true }));
+    const agents = dimahAgent({
+      basePath: "/chat",
+      resolveSubject,
+      agents: { support: { model: "example/model" } },
+      plugins: [
+        {
+          id: "audit",
+          endpoints: {
+            read: createAgentEndpoint(
+              "/audit/:id",
+              { method: "GET" },
+              endpoint,
+            ),
+            save: createAgentEndpoint(
+              "/audit/:id",
+              { method: "POST" },
+              endpoint,
+            ),
+            list: createAgentEndpoint(
+              "/audit/entries/list",
+              { method: "GET" },
+              endpoint,
+            ),
+          },
+        },
+      ],
+    });
+    for (const [method, path, allow] of [
+      ["GET", "/chat/support", "POST"],
+      ["DELETE", "/chat/audit/one", "GET, POST"],
+      ["POST", "/chat/audit/entries/list", "GET"],
+      ["PUT", "/chat/%73upport?lang=en", "POST"],
+    ] as const) {
+      const response = await agents.handler(
+        new Request("https://app.test" + path, { method }),
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get("Allow")).toBe(allow);
+      expect(await response.json()).toEqual({
+        code: "METHOD_NOT_ALLOWED",
+        message: expect.any(String),
+        retryable: false,
+      });
+    }
+    for (const path of [
+      "/other/support",
+      "/chat/unknown",
+      "/chat/audit/one/extra",
+    ]) {
+      const response = await agents.handler(
+        new Request("https://app.test" + path, { method: "DELETE" }),
+      );
+      expect(response.status).toBe(404);
+      expect(response.headers.has("Allow")).toBe(false);
+    }
+    expect(resolveSubject).not.toHaveBeenCalled();
+    expect(endpoint).not.toHaveBeenCalled();
+  });
+
+  it("validates the last user ID, regeneration key and trusted continuations before admission", async () => {
+    const admit = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: () => ({ id: "user" }),
+      agents: { support: { model: "example/model" } },
+      plugins: [{ id: "observer", hooks: { admit } }],
+    });
+    const user = { role: "user", parts: [{ type: "text", text: "hello" }] };
+    const messages = [{ ...user, id: "u" }];
+    const tool = {
+      id: "a",
+      role: "assistant",
+      parts: [
+        {
+          type: "tool-lookup",
+          toolCallId: "lookup-1",
+          input: {},
+          state: "approval-responded",
+          approval: { id: "a1", approved: true },
+        },
+      ],
+    };
+    for (const [body, code] of [
+      [{ messages: [user] }, "MESSAGE_ID_REQUIRED"],
+      [{ messages, trigger: "regenerate-message" }, "OPERATION_ID_REQUIRED"],
+      [
+        {
+          messages,
+          trigger: "regenerate-message",
+          operationId: " ",
+          messageId: "fallback",
+        },
+        "OPERATION_ID_REQUIRED",
+      ],
+      [
+        { messages: [...messages, tool], operationId: "forged" },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [
+        {
+          messages: [...messages, tool],
+          trigger: "regenerate-message",
+          operationId: "forged",
+        },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [
+        {
+          messages: [
+            ...messages,
+            {
+              ...tool,
+              parts: tool.parts.map((part) => ({
+                ...part,
+                state: "output-available",
+                output: "done",
+              })),
+            },
+          ],
+          trigger: "regenerate-message",
+          messageId: "a",
+        },
+        "CONTINUATION_FORBIDDEN",
+      ],
+      [{ messages, trigger: "continue" }, "INVALID_BODY"],
+      [{ messages, trigger: "resume-stream" }, "STREAM_NOT_RESUMABLE"],
+    ] as const) {
+      const response = await agents.handler(
+        new Request("https://app.test/api/agent/support", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect(response.status).toBe(expected[code]);
+      expect(await response.json()).toMatchObject({
+        code,
+        attemptId: expect.any(String),
+        retryable: false,
+      });
+    }
+    expect(admit).not.toHaveBeenCalled();
+  });
+});

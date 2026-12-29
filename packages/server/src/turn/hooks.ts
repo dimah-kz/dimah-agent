@@ -6,9 +6,9 @@ import type {
 } from "../plugin/types";
 
 /** Every admitted plugin gets a chance to finish, even if an earlier hook fails. */
-export async function finishHooks<Subject extends AgentSubject>(
-  plugins: readonly AgentPlugin<Subject>[],
-  ctx: TurnContext<Subject>,
+export async function finishHooks<Subject extends AgentSubject, Context>(
+  plugins: readonly AgentPlugin<Subject, Context>[],
+  ctx: TurnContext<Subject, Context>,
   outcome: "release" | "abandon" | Pick<SettleContext, "usage" | "steps">,
   onFailure: (error: unknown, pluginId: string) => void,
 ): Promise<void> {

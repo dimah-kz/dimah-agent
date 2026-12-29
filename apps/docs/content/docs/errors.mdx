@@ -14,7 +14,9 @@ icon: CircleExclamationPoint
 ```
 
 Use `code` for branching. `agents.$ERROR_CODES` maps codes to HTTP statuses
-for the server and its installed plugins.
+for the server and its installed plugins. An unsupported method on a known
+route returns `405 METHOD_NOT_ALLOWED` with an `Allow` header. An unknown
+path returns `404`.
 
 Turn errors include `attemptId`. Routing and body-size failures can happen
 before a turn exists. A denied attempt may have no hold. `retryable` signals
@@ -47,15 +49,17 @@ public text in an explicit `AgentError` message.
 
 | Phase                                                             | Operation                                             |
 | ----------------------------------------------------------------- | ----------------------------------------------------- |
-| `request`, `resolveSubject`                                       | Parse input or identify the caller.                   |
+| `request`, `resolveSubject`, `resolveContext`                     | Parse input, identify the caller or load context.     |
 | `authorize`                                                       | Check access to the named agent.                      |
 | `prepareMessages`, `admit`, `connect`, `policy`, `beforeProvider` | Prepare the turn and run admission checks.            |
+| `prepareStep`                                                     | Apply the agent's per-step settings.                  |
 | `provider`                                                        | Run the AI SDK, including streaming and cancellation. |
 | `settle`, `release`, `abandon`, `close`                           | Finish plugin hooks and close tools.                  |
 
 Once chat starts streaming, HTTP status is already committed. The UI receives
 the AI SDK stream. Monitor `settle` failures with `onError` even when the user
-received a complete reply. For a job, catch `AgentError` and inspect its
+received a complete reply. Use [settlement recovery](/docs/usage/holds)
+for failed charges. For a job, catch `AgentError` and inspect its
 `code`, `status`, `attemptId` and `retryable` fields.
 
 ## Server

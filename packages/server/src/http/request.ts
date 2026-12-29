@@ -1,4 +1,5 @@
 import { validateUIMessages, type UIMessage } from "ai";
+import { isContinuation } from "../turn/messages";
 import { agentError } from "../error";
 
 export type ChatTrigger =
@@ -6,7 +7,8 @@ export type ChatTrigger =
 
 export interface ChatRequestBody {
   messages: UIMessage[];
-  trigger: ChatTrigger;
+  trigger: ChatTrigger | "continue";
+  operationId?: string;
 }
 
 /**
@@ -17,7 +19,7 @@ export function userMessageId(messages: readonly UIMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.role === "user") {
-      if (!message.id) break;
+      if (!message.id?.trim()) break;
       return message.id;
     }
   }
@@ -48,6 +50,25 @@ export async function readChatBody(request: Request): Promise<ChatRequestBody> {
     throw agentError("INVALID_BODY", "The request trigger is not recognized.");
   }
 
+  if (Array.isArray(record.messages)) {
+    const last: unknown = record.messages.findLast(
+      (item: unknown) =>
+        !!item &&
+        typeof item === "object" &&
+        "role" in item &&
+        item.role === "user",
+    );
+    if (
+      last &&
+      typeof last === "object" &&
+      (!("id" in last) || typeof last.id !== "string" || !last.id.trim())
+    ) {
+      throw agentError(
+        "MESSAGE_ID_REQUIRED",
+        "The last user message needs an ID.",
+      );
+    }
+  }
   let messages: UIMessage[];
   try {
     messages = await validateUIMessages({ messages: record.messages });
@@ -62,8 +83,20 @@ export async function readChatBody(request: Request): Promise<ChatRequestBody> {
     );
   }
 
+  if (trigger === "regenerate-message") {
+    // DefaultChatTransport includes the target ID when regenerate({messageId}) is used.
+    const id = record.operationId ?? record.messageId;
+    if (typeof id !== "string" || !id.trim()) {
+      throw agentError(
+        "OPERATION_ID_REQUIRED",
+        "Regeneration requires an operation ID or target message ID.",
+      );
+    }
+    return { messages, trigger, operationId: id };
+  }
+  if (trigger === "resume-stream") return { messages, trigger };
   return {
     messages,
-    trigger: trigger ?? "submit-message",
+    trigger: isContinuation(messages) ? "continue" : "submit-message",
   };
 }

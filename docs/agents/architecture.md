@@ -83,7 +83,7 @@ export const GET = agents.handler;
 - `handler(request) → Response`. better-call routes `POST {basePath}/:agent`. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
 - `agents.routes` lists the routes the handler serves at runtime.
 - `api.generate({ agent, subject, prompt, idempotencyKey })` is the in-process call for a job. It uses the same begin path as `handler`. A job must not fake a `Request` and must not call `streamText` on its own.
-- The usage plugin exposes `budget`, `releaseExpired`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
+- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
 - The browser stays on `useChat`.
 
 `connect` attaches the MCP credential. The library does not see a raw token and does not store one. `policy` returns the allow-list. The server deletes every other tool before the model call. `activeTools` alone is not enough: `prepareStep` can turn a tool back on in a later step. If the app supplies `prepareStep`, the server wraps it and intersects the allow-list on every step.
@@ -149,7 +149,7 @@ Settled rules.
 - The app does not install `fumadb`. `@dimah-agent/usage` owns the schema and ships the Drizzle, Prisma, and Kysely adapters, the way `@dimah-s3/db` does.
 - FumaDB defines the tables and runs the transaction. The reserve write is a conditional increment in that transaction: `used` increases by `hold` only when `used <= limit - hold`. A generic upsert is not that write.
 - Each budget is charged the full hold. Budgets are not a split of one sum.
-- A replay of `submit-message` or `generate` against a settled hold is `TURN_SETTLED`. `regenerate-message` after settle reserves again. A hold that is still `pending` or `liable` is `TURN_IN_PROGRESS`. A `released` hold may be reserved again.
+- A replay of `submit-message` or `generate` against a settled hold is `TURN_SETTLED`. A new `regenerate-message` operation after settlement reserves again. A hold that is still `pending` or `liable` is `TURN_IN_PROGRESS`. A `released` hold may be reserved again.
 - The user message id is the `id` of the last `user` message in `messages`. `body.id` is the chat id. The top-level `messageId` is unset on a normal send.
 - `connect` runs after reserve. A `connect` failure releases a hold that is still `pending`. An abort settles from the finished steps when those steps reported tokens. An abort with no finished step keeps the hold until `releaseExpired` keeps the full amount.
 - Settlement writes `used = used - reserved + actual`, even when `actual` is greater than the hold or the result passes `limit`.
@@ -160,10 +160,10 @@ The app schedules `agents.usage.releaseExpired()`. It refunds expired pending ho
 
 ### Usage schema
 
-The first release targets schema `1.0.0`. Keep the schema version independent of the npm version. Test future migrations with open holds and settled retries.
+The first release targets schema `1.1.0`. Keep the schema version independent of the npm version. Test future migrations with open holds and settled retries.
 
 - Use the `dimah_agent_usage_` prefix for SQL tables, constraints and indexes. Credit columns end in `_credits` and use `bigint`. All credit amounts exposed to the app, including aggregate balances, must fit a nonnegative JavaScript safe integer.
-- The hold ID is the server's per-attempt ID. The unique index on subject, agent, message and `active` allows one open hold (`TRUE`) and any number of closed attempts (`NULL`). Acquire the key before checking settled history. Clear it atomically with settlement or release.
+- The hold ID is the server's per-attempt ID. The unique indexes on the operation and on the source message with `active` allow one open hold (`TRUE`) and any number of closed attempts (`NULL`). Acquire the key before checking settled history. Clear it atomically with settlement or release.
 - Store the amount once on the hold. Each link references both parents and records the budget limit at admission. Check the link count against `budget_count` before changing any balances. Acquire budget locks in the same order during reservation and settlement.
 - A new quote can change a budget's limit. It cannot change an earlier hold's recorded limit. Missing token counts stay null, and `close_reason` distinguishes a provider report, a pre-provider release and expiry.
 - Budget IDs are global to a ledger. The app scopes them to a tenant and time window as needed. Usage keys are nonblank, well-formed Unicode strings of up to 255 UTF-16 code units without NUL. Keep the original value across adapters.
@@ -199,3 +199,13 @@ Build in this order. Do not start a later row while the row above does not work.
 - `settle` and `toCredits` receive ordered `steps` with the SDK's step number, model, provider and usage. Keep the aggregate, configured model and price version on the hold. Price all steps in one callback and settle once. No new table.
 - A successful turn missing both token totals settles at the quoted hold unless `unreportedUsage: "toCredits"` delegates to the app. A reported zero or partial total goes to `toCredits`. An interrupted turn without reported counts stays liable until expiry.
 - Job names follow the registered agent keys. A plugin factory receives the agent names and allows TypeScript to infer the resolved subject in nested plugin calls. Existing plugin arrays remain supported.
+
+### Operation identity and settlement for 0.1.0
+
+- A message can have a submit, multiple regenerations and trusted continuations. Deduplicate each by subject, agent, trigger and operation ID, including after pruning. Serialize active operations on the same source message. A job and a chat can use the same ID. Each attempt still has its own ID.
+- A submit uses the last user ID. A regeneration uses an explicit operation ID or the target assistant ID. The app supplies trusted continuation history and a stable operation ID through `prepareMessages`. Browser approval data alone cannot authorize tool execution. Keep the AI SDK approval protocol.
+- The server resolves typed HTTP context after authentication. Jobs pass equivalent trusted context. Keep it out of the database unless the app explicitly selects metadata.
+- Mark liability before entering the SDK, but release failed setup if no model call or approved tool execution started. Once work starts, keep the conservative interruption rules.
+- Detect late settlements. Report expiry and allow trusted server code to recover a failed charge by exact attempt ID without calling a model. Keep expiry final and make duplicate recovery harmless.
+- Upgrade development schema 1.0.0 to 1.1.0 without losing open holds, balances or replay keys. Old compact keys lost the source, so guard both submit and job retries. Verify database versions on each adapter.
+- The ledger and its write types are internal. Ship the in-memory implementation only under `@dimah-agent/usage/testing`. Documented app hooks are public. Keep storage extension points private until a real third-party integration needs them.

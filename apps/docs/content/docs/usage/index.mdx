@@ -63,3 +63,22 @@ the server returns `QUOTA_EXCEEDED` before opening tools or calling the model.
 Schedule [`agents.usage.releaseExpired()`](/docs/usage/budgets) in your app.
 It clears expired reservations even when the process that started a turn
 never finished it.
+
+For a failed charge with reported usage, persist the failure event and use
+[settlement recovery](/docs/usage/holds) from server code.
+
+## Test without a database
+
+```ts
+import { createMemoryLedger } from "@dimah-agent/usage/testing";
+
+const credits = usage({
+  ledger: createMemoryLedger(),
+  quote,
+  toCredits,
+  canReadBudget,
+});
+```
+
+Pass exactly one of `client` or `ledger`. The test ledger lives in the current
+process. Use a shared database for production.

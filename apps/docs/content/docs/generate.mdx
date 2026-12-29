@@ -24,7 +24,8 @@ export async function summarize(job: {
 }
 ```
 
-The job supplies a trusted subject directly. The server skips `resolveSubject`
+The job supplies a trusted subject directly. The server skips both
+`resolveSubject` and `resolveContext`
 and applies the same [turn checks](/docs/turn) as a chat request, including
 `authorize` with `trigger: "generate"`.
 
@@ -36,13 +37,14 @@ including the fields returned by `resolveSubject`.
 
 ## Input
 
-| Field            | Value                                                                     |
-| ---------------- | ------------------------------------------------------------------------- |
-| `agent`          | A name defined on the server.                                             |
-| `subject`        | The caller with a nonempty `id` and any fields your callbacks need.       |
-| `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.      |
-| `idempotencyKey` | A nonempty string unique to the logical turn.                             |
-| `abortSignal`    | Optional cancellation signal. The earliest signal or agent deadline wins. |
+| Field            | Value                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| `agent`          | A name defined on the server.                                                               |
+| `subject`        | The caller with a nonempty `id` and any fields your callbacks need.                         |
+| `context`        | Required when [resolveContext](/docs/agents) is configured. Supply its trusted result type. |
+| `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.                        |
+| `idempotencyKey` | A nonempty string unique to the logical turn.                                               |
+| `abortSignal`    | Optional cancellation signal. The earliest signal or agent deadline wins.                   |
 
 Set system instructions on the agent. Invalid prompts fail before a reservation.
 Use `attemptId` to [inspect the reservation](/docs/usage/history). A cancelled
@@ -52,6 +54,8 @@ can still incur charges.
 
 ## Retries
 
+The job key becomes both `operationId` and `userMessageId` with `source: "job"`.
+A chat message with the same ID has a separate reservation.
 Reuse the key when retrying the same job. With [usage](/docs/usage/holds),
 an open turn throws `TURN_IN_PROGRESS` and a completed one throws `TURN_SETTLED`.
 Store the result in your job system if you need to retrieve it later.

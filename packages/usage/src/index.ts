@@ -4,7 +4,6 @@ export {
   type AgentUsageClient,
 } from "./fuma-db";
 export { migrate } from "./migrate";
-export { createMemoryLedger } from "./store/memory-ledger";
 export {
   usage,
   type UsageApi,
@@ -12,12 +11,10 @@ export {
   type UsagePlugin,
 } from "./plugin/usage";
 export type {
-  AdmitInput,
   BudgetQuote,
   BudgetSnapshot,
-  SettleInput,
-  TurnKey,
-  UsageLedger,
+  RecoveryInput,
+  SettlementResult,
   UsageQuote,
   UsageMetadata,
 } from "./store/ledger";

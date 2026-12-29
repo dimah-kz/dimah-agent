@@ -37,6 +37,8 @@ export const usageHold = sqliteTable(
     subjectId: text("subject_id", { length: 255 }).notNull(),
     agent: text("agent", { length: 255 }).notNull(),
     userMessageId: text("user_message_id", { length: 255 }).notNull(),
+    source: text("source", { length: 8 }).notNull().default("chat"),
+    operationId: text("operation_id", { length: 255 }).notNull().default(""),
     modelId: text("model_id"),
     provider: text("provider"),
     pricingVersion: text("pricing_version", { length: 255 }),
@@ -62,7 +64,15 @@ export const usageHold = sqliteTable(
     uniqueIndex("dimah_agent_usage_hold_turn_uk").on(
       table.subjectId,
       table.agent,
+      table.source,
       table.userMessageId,
+      table.active,
+    ),
+    uniqueIndex("dimah_agent_usage_hold_operation_uk").on(
+      table.subjectId,
+      table.agent,
+      table.trigger,
+      table.operationId,
       table.active,
     ),
     index("dimah_agent_usage_hold_history_idx").on(table.createdAt, table.id),
@@ -122,12 +132,15 @@ export const usageSettledTurn = sqliteTable(
     subjectId: text("subject_id", { length: 255 }).notNull(),
     agent: text("agent", { length: 255 }).notNull(),
     userMessageId: text("user_message_id", { length: 255 }).notNull(),
+    trigger: text("turn_trigger", { length: 32 }).notNull().default("legacy"),
+    operationId: text("operation_id", { length: 255 }).notNull().default(""),
   },
   (table) => [
     uniqueIndex("dimah_agent_usage_settled_turn_uk").on(
       table.subjectId,
       table.agent,
-      table.userMessageId,
+      table.trigger,
+      table.operationId,
     ),
   ],
 );
@@ -136,7 +149,7 @@ export const private_dimah_agent_usage_settings = sqliteTable(
   "private_dimah_agent_usage_settings",
   {
     key: text("key", { length: 255 }).primaryKey().notNull(),
-    version: text("value").notNull().default("1.0.0"),
+    version: text("value").notNull().default("1.1.0"),
   },
 );
 

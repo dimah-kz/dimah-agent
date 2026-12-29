@@ -15,9 +15,11 @@ the same balance. The first reservation leaves 20. The second fails with
 | `pending`  | Every budget includes the reservation while tools are set up.            |
 | `liable`   | The server is about to call the provider. The full hold remains charged. |
 | `settled`  | The final charge replaces the reservation.                               |
-| `released` | The provider never started and every budget received a refund.           |
+| `released` | No model call or tool execution started. Each budget gets a refund.      |
 
-A tool connection failure or a later plugin's denial releases the reservation.
+A tool connection failure, a later plugin's denial or a first `prepareStep`
+failure releases the reservation if no model call or tool execution started.
+An approved tool can run before the first model call.
 If a pending hold expires during tool setup, the server stops the turn before
 calling the model. A late callback from that attempt cannot change a retry's
 reservation.
@@ -33,24 +35,70 @@ before generation, or `expired` for cleanup. A missing token count stays
 nor output counts settles immediately at the hold by default. See
 [missing token counts](/docs/usage/quote) to set your own fallback.
 
-## Retry or regenerate
+## Retry or start a new operation
 
-The key combines the subject ID, agent name, and last user message ID.
-[Jobs](/docs/generate) supply `idempotencyKey` in place of the message ID.
-A chat ID spans multiple turns.
+| Trigger              | Source | Operation ID                                          |
+| -------------------- | ------ | ----------------------------------------------------- |
+| `submit-message`     | `chat` | Last user message ID.                                 |
+| `regenerate-message` | `chat` | Explicit operation ID or target assistant message ID. |
+| `continue`           | `chat` | ID returned with [verified history](/docs/handler).   |
+| `generate`           | `job`  | Job's [idempotencyKey](/docs/generate).               |
 
-| Existing hold     | Request with the same key | Outcome                         |
-| ----------------- | ------------------------- | ------------------------------- |
-| Pending or liable | Any                       | `409 TURN_IN_PROGRESS`          |
-| Settled           | Submit or generate        | `409 TURN_SETTLED`              |
-| Settled           | `regenerate-message`      | Reserve again for a new answer. |
-| Released          | Retry                     | May reserve again.              |
+The replay key combines subject ID, agent name, trigger and operation ID.
+Keep the operation ID stable across network retries. Each attempt has a new
+`attemptId` even when its operation ID stays the same.
 
-Keep the key stable across network retries. A new key counts as a separate
-turn and can incur another charge.
+An open attempt blocks another attempt for the same operation or the same
+source and user message within that subject and agent (`409 TURN_IN_PROGRESS`).
+A job and a chat can use the same string independently. Once a charge settles,
+the same operation returns `409 TURN_SETTLED`, even after history pruning.
+A released operation can be retried. A new regeneration or continuation can
+incur a new charge.
 
-With the usage plugin, subject IDs, agent names, message IDs, job keys and
+With the usage plugin, subject IDs, agent names, message IDs, operation IDs, job keys and
 budget IDs must be well-formed Unicode strings with a JavaScript `length`
 of 1 to 255. Blank strings and the NUL character are invalid. The plugin
 preserves case and whitespace. Include the tenant in a budget or subject ID
 when the app only guarantees uniqueness within a tenant.
+
+## Recover a failed settlement
+
+```ts
+const credits = usage({
+  client,
+  quote,
+  toCredits,
+  canReadBudget,
+  async onSettlementFailure({ recovery, pricingVersion, steps }) {
+    await saveForRecovery({ recovery, pricingVersion, steps });
+  },
+});
+```
+
+Implement `saveForRecovery` in your app with durable storage keyed by
+`recovery.id`, the attempt ID. The callback also receives the original
+`error`. Save only the pricing data you need. The plugin awaits this callback
+on a pricing or settlement failure. Monitor [onError](/docs/errors) with
+phase `settle`, including for streams that have already sent a reply.
+
+```ts
+const { recovery, pricingVersion, steps } = await loadForRecovery(attemptId);
+const credits = recovery.credits ?? (await priceAgain(pricingVersion, steps));
+const result = await agents.usage.recoverSettlement({ ...recovery, credits });
+```
+
+Run this in a trusted worker. Supply `loadForRecovery` and `priceAgain` using
+the saved record and original rates. If pricing failed, `credits` is absent.
+If the write failed, reuse the computed charge and reported token counts.
+Recovery never invokes the model. Never accept these values from a browser.
+
+| Status            | Result                                                                  |
+| ----------------- | ----------------------------------------------------------------------- |
+| `settled`         | The worker replaced the reservation with the supplied charge.           |
+| `already-settled` | An earlier settlement won. The charge stays unchanged.                  |
+| `expired`         | Cleanup already closed the hold. That decision is final.                |
+| `not-liable`      | The attempt is pending, released, missing or pruned. No charge changed. |
+
+Set `liableTtlMs` long enough for tool execution, generation, pricing and
+recovery. If cleanup keeps the full hold before a late report arrives,
+the server reports `SETTLEMENT_FAILED`. Reconcile that case in your app.

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { migrate } from "../migrate";
 import { testDatabases } from "../test/databases";
 import { createFumaLedger } from "./fuma-ledger";
-import type { UsageLedger } from "./ledger";
+import type { UsageStore } from "./ledger";
 import { createMemoryLedger } from "./memory-ledger";
 
-async function checkHistory(ledger: UsageLedger, reopen: () => Promise<void>) {
+async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
   const now = new Date();
   const next = new Date(now.getTime() + 1);
   const turn = (id: string) => ({
@@ -13,6 +13,7 @@ async function checkHistory(ledger: UsageLedger, reopen: () => Promise<void>) {
     subjectId: "arya",
     agent: "support",
     userMessageId: id,
+    operationId: id,
     trigger: "generate" as const,
     modelId: "small",
     provider: "test",
@@ -137,7 +138,11 @@ async function checkHistory(ledger: UsageLedger, reopen: () => Promise<void>) {
     code: "TURN_SETTLED",
   });
   await ledger.admit({ ...turn("b"), holdId: "retry-b" });
-  const regen = { ...retry, trigger: "regenerate-message" as const };
+  const regen = {
+    ...retry,
+    operationId: "regen-a",
+    trigger: "regenerate-message" as const,
+  };
   await ledger.admit(regen);
   await ledger.markLiable(regen, 60_000);
   await ledger.releaseExpired(before);

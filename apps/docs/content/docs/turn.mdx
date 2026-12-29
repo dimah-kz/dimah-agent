@@ -1,19 +1,19 @@
 ---
 title: The turn
-description: A turn is one message or job and all the model and tool steps that follow.
+description: A turn covers one chat operation or job and the model and tool steps it starts.
 icon: Waypoints
 ---
 
-|             | Browser chat                  | Background job                   |
-| ----------- | ----------------------------- | -------------------------------- |
-| Entry       | [`handler`](/docs/handler)    | [`api.generate`](/docs/generate) |
-| Caller      | Session from `resolveSubject` | Subject supplied by the job      |
-| Turn ID     | Last user message ID          | `idempotencyKey`                 |
-| AI SDK call | `streamText`                  | `generateText`                   |
+|             | Browser chat                                    | Background job                   |
+| ----------- | ----------------------------------------------- | -------------------------------- |
+| Entry       | [`handler`](/docs/handler)                      | [`api.generate`](/docs/generate) |
+| Caller      | Session from `resolveSubject`                   | Subject supplied by the job      |
+| Operation   | [Submit, regenerate or continue](/docs/handler) | `idempotencyKey`                 |
+| AI SDK call | `streamText`                                    | `generateText`                   |
 
 ## Before the model runs
 
-1. The server checks the caller, agent name, turn ID and input.
+1. The server checks the caller, agent name, message ID and input, then resolves any app context.
 2. The agent's [`authorize`](/docs/agents) checks access. Chat can then run [history preparation](/docs/handler).
 3. Plugins run `admit` in order. With [usage](/docs/usage), every budget must cover its reservation.
 4. `connect` loads tools for the caller. The server keeps only the names returned by [`policy`](/docs/tools).
@@ -31,6 +31,7 @@ limit is eight steps.
 The server passes total usage and [per-step usage](/docs/usage/quote) to `settle` and closes the tool connection.
 A chat receives a UI message stream. A job receives `{ attemptId, text, usage }`.
 
-If tool setup fails, the usage plugin releases the pending reservation.
+If setup or the first `prepareStep` fails before a model call or tool execution,
+the usage plugin refunds the reservation.
 If a stream or job stops early, the charge depends on which steps finished.
 See [holds and retries](/docs/usage/holds).

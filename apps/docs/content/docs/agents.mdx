@@ -51,9 +51,40 @@ A denial returns `403 AGENT_FORBIDDEN` in chat and throws the same code in
 `api.generate`. A failed lookup stops the turn and reports the `authorize`
 phase to [onError](/docs/errors).
 
-The callback receives `subject`, `agent`, `trigger`, and the HTTP `request`
-when present. Chat triggers are `submit-message` and `regenerate-message`.
+The callback receives `subject`, `context`, `agent`, `trigger`, and the HTTP
+`request` when present. Chat triggers are `submit-message`, `regenerate-message`
+and [verified tool continuations](/docs/handler) (`continue`).
 Only a server job has the `generate` trigger.
+
+## Trusted turn context
+
+```ts
+const agents = dimahAgent({
+  resolveSubject,
+  resolveContext: async ({ request, subject }) => {
+    const project = await loadProjectForMember(request, subject.id);
+    return { projectId: project.id, canChat: project.canChat };
+  },
+  agents: {
+    support: {
+      model,
+      authorize: ({ context }) => context.canChat,
+      connect: ({ context }) => connectProjectTools(context.projectId),
+      policy: () => ({ tools: ["search_code"] }),
+    },
+  },
+});
+```
+
+Your app verifies membership in `loadProjectForMember` and supplies
+`connectProjectTools`. The server calls `resolveContext` once per chat attempt
+after validating the request and before `authorize`. A failed lookup stops the
+turn. The server ignores a `context` field in the JSON body.
+
+TypeScript infers the result for `authorize`, `prepareMessages`, `connect`,
+`policy` and [plugin hooks](/docs/plugins). Jobs supply that same type as
+`context` to [api.generate](/docs/generate). Keep the value local to the
+turn. The usage plugin stores only the metadata you explicitly quote.
 
 ## Instance options
 
@@ -62,6 +93,7 @@ Create one `dimahAgent(options)` instance on the server.
 | Option               | Default        | Purpose                                                                |
 | -------------------- | -------------- | ---------------------------------------------------------------------- |
 | `resolveSubject`     | Required       | Read the HTTP request and return the caller or `null`.                 |
+| `resolveContext`     | Unset          | Load trusted app data for one chat attempt.                            |
 | `agents`             | Required       | Map names to agent definitions.                                        |
 | `onError`            | Unset          | Report [turn failures](/docs/errors), including background settlement. |
 | `plugins`            | `[]`           | An ordered [plugin list or factory](/docs/plugins).                    |

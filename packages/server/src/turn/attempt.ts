@@ -11,12 +11,14 @@ import type { AgentSubject } from "../plugin/types";
 export type ErrorPhase =
   | "request"
   | "resolveSubject"
+  | "resolveContext"
   | "authorize"
   | "prepareMessages"
   | "admit"
   | "connect"
   | "policy"
   | "beforeProvider"
+  | "prepareStep"
   | "provider"
   | "settle"
   | "release"
@@ -119,6 +121,8 @@ export class Attempt<Subject extends AgentSubject> {
       );
     }
     if (
+      this.phase === "resolveContext" ||
+      this.phase === "prepareStep" ||
       this.phase === "authorize" ||
       this.phase === "prepareMessages" ||
       this.phase === "policy"

@@ -59,12 +59,14 @@ export function unreportedModel(input?: number, output?: number) {
 export function request(
   messageId: string,
   trigger: "submit-message" | "regenerate-message" = "submit-message",
+  operationId = trigger === "regenerate-message" ? "regenerate-1" : undefined,
 ): Request {
   return new Request("https://app.test/api/agent/support", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       trigger,
+      operationId,
       messages: [
         {
           id: messageId,

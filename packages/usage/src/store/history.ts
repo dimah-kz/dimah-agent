@@ -30,6 +30,8 @@ export interface HoldSnapshot extends Position, Metrics {
   subjectId: string;
   agent: string;
   userMessageId: string;
+  operationId: string;
+  source: "job" | "chat";
   trigger: TurnTrigger;
   modelId: string | null;
   provider: string | null;

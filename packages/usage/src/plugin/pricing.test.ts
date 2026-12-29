@@ -2,7 +2,7 @@ import { dimahAgent } from "@dimah-agent/server";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
-import { createMemoryLedger } from "../store/memory-ledger";
+import { createMemoryLedger } from "../testing";
 import { model, request, unreportedModel } from "../test/chat";
 import { usage, type UsageOptions } from "./usage";
 
@@ -58,6 +58,62 @@ describe("usage pricing", () => {
       }),
     ).toThrow(/unreportedUsage/);
   });
+
+  it.each(["chat", "job"])(
+    "settles the completed step when the next prepareStep fails in a %s",
+    async (mode) => {
+      const first = searchModel();
+      const price = vi.fn<UsageOptions["toCredits"]>(() => 7);
+      const onError = vi.fn();
+      const agents = dimahAgent({
+        resolveSubject: () => subject,
+        onError,
+        agents: {
+          support: {
+            model: first,
+            connect: () => ({
+              tools: {
+                search: {
+                  inputSchema: z.object({}),
+                  execute: async () => "found",
+                },
+              },
+            }),
+            policy: () => ({ tools: ["search"] }),
+            prepareStep: ({ stepNumber }) => {
+              if (stepNumber) throw new Error("step setup failed");
+              return {};
+            },
+          },
+        },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({ hold: 80, budgets: [{ id: "team", limit: 100 }] }),
+            toCredits: price,
+            canReadBudget: () => false,
+          }),
+        ],
+      });
+      if (mode === "chat") await (await agents.handler(request("m"))).text();
+      else await agents.api.generate(job).catch(() => undefined);
+      await vi.waitFor(() =>
+        expect(onError).toHaveBeenCalledWith(
+          expect.objectContaining({ phase: "prepareStep" }),
+        ),
+      );
+      expect(price).toHaveBeenCalledTimes(1);
+      expect(price.mock.calls[0]?.[0].steps).toHaveLength(1);
+      expect((await agents.usage.listHolds()).holds).toMatchObject([
+        {
+          status: "settled",
+          settledCredits: 7,
+          inputTokens: 3,
+          outputTokens: 2,
+        },
+      ]);
+    },
+  );
 
   it.each(["chat", "job"])(
     "prices each model and caps both steps for %s",

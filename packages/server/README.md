@@ -52,7 +52,10 @@ export const POST = agents.handler;
 
 Point `DefaultChatTransport` at `/api/agent/support`. The
 [quickstart](https://agent.dimah.dev/docs/quickstart) includes a complete
-`useChat` page.
+`useChat` page. Pass the target assistant ID to `regenerate({ messageId })`
+or supply a stable `body.operationId` for a regeneration. Tool continuations
+require [verified history](https://agent.dimah.dev/docs/handler) and an
+operation ID from the app.
 
 ## Run a job
 
@@ -68,7 +71,9 @@ const { attemptId, text, usage } = await agents.api.generate({
 
 TypeScript infers job names from the agent keys and the job subject from
 `resolveSubject`. The [plugin factory](https://agent.dimah.dev/docs/plugins)
-also infers the subject for inline usage callbacks.
+also infers the subject for inline usage callbacks. Configure `resolveContext`
+to load trusted app data once per chat attempt. Jobs then supply a `context`
+value of the same type.
 
 The server rejects browser system messages. Use
 [`prepareMessages`](https://agent.dimah.dev/docs/handler) for trusted chat history.

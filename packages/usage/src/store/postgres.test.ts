@@ -45,6 +45,7 @@ async function race(client: AgentUsageClient) {
     subjectId: "arya",
     agent: "support",
     userMessageId,
+    operationId: userMessageId,
     trigger: "generate" as const,
     now: new Date(),
     pendingTtlMs: 60_000,
@@ -62,11 +63,17 @@ async function race(client: AgentUsageClient) {
 
   await Promise.all(winners.map((turn) => ledger.markLiable(turn, 60_000)));
   // Two independent workers try to settle each reservation.
-  await Promise.all(
+  const settlements = await Promise.all(
     [...winners, ...winners].map((turn) =>
       ledger.settle({ ...turn, credits: 3 }),
     ),
   );
+  expect(
+    settlements.filter((result) => result.status === "settled"),
+  ).toHaveLength(10);
+  expect(
+    settlements.filter((result) => result.status === "already-settled"),
+  ).toHaveLength(10);
   expect(await ledger.budget("month")).toMatchObject({ used: 30 });
 
   const duplicate = await Promise.allSettled(
@@ -147,7 +154,16 @@ describe.runIf(connectionString)("PostgreSQL connection pool", () => {
         adapter: new PrismaPg(pool, { schema }),
       });
       try {
-        await race(AgentUsage.client(prismaAdapter({ prisma, provider })));
+        const client = AgentUsage.client(prismaAdapter({ prisma, provider }));
+        await race(client);
+        await pool.query(
+          "INSERT INTO private_dimah_agent_usage_settings VALUES ('version', '1.0.0')",
+        );
+        await expect(
+          createFumaLedger(client).budget("month"),
+        ).rejects.toMatchObject({
+          code: "STORE_UNAVAILABLE",
+        });
       } finally {
         await prisma.$disconnect();
       }

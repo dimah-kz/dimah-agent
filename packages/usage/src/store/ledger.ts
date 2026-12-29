@@ -24,6 +24,7 @@ export interface BudgetSnapshot {
 
 export interface AdmitInput extends TurnKey {
   trigger: TurnTrigger;
+  operationId: string;
   modelId?: string;
   provider?: string;
   quote: UsageQuote;
@@ -31,7 +32,9 @@ export interface AdmitInput extends TurnKey {
   pendingTtlMs: number;
 }
 
-export interface SettleInput extends TurnKey {
+export interface RecoveryInput {
+  /** The exact attempt, never the reusable message or operation ID. */
+  id: string;
   credits: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -40,16 +43,31 @@ export interface SettleInput extends TurnKey {
   reasoningTokens?: number;
 }
 
-export interface UsageLedger extends HistoryApi {
+export type SettleInput = TurnKey & Omit<RecoveryInput, "id">;
+
+export type SettlementResult = {
+  status: "settled" | "already-settled" | "expired" | "not-liable";
+};
+
+export interface UsageLedger {
   admit(input: AdmitInput): Promise<void>;
   /** Replace the pending deadline with a liability deadline for this attempt. */
   markLiable(input: TurnKey, liableTtlMs: number): Promise<void>;
-  settle(input: SettleInput): Promise<void>;
+  settle(input: SettleInput): Promise<SettlementResult>;
   /** Only called if the provider never started, including a later hook denial. */
   release(input: TurnKey): Promise<void>;
   abandon(input: TurnKey): Promise<void>;
   budget(id: string): Promise<BudgetSnapshot>;
   releaseExpired(now: Date): Promise<{ released: number; kept: number }>;
+}
+
+/** Only bundled stores implement both contracts. */
+export type UsageStore = UsageLedger & HistoryApi;
+
+/** Keep the write protocol private while allowing tests to share a store. */
+export const memoryStore = Symbol("memoryStore");
+export interface MemoryLedger {
+  readonly [memoryStore]: UsageStore;
 }
 
 export interface TurnKey {
@@ -60,6 +78,28 @@ export interface TurnKey {
   userMessageId: string;
 }
 
-export function turnKey(input: TurnKey): string {
-  return JSON.stringify([input.subjectId, input.agent, input.userMessageId]);
+export function sourceFor(trigger: TurnTrigger) {
+  return trigger === "generate" ? "job" : "chat";
+}
+
+export function messageKey(
+  input: Pick<AdmitInput, "subjectId" | "agent" | "trigger" | "userMessageId">,
+): string {
+  return JSON.stringify([
+    input.subjectId,
+    input.agent,
+    sourceFor(input.trigger),
+    input.userMessageId,
+  ]);
+}
+
+export function operationKey(
+  input: Pick<AdmitInput, "subjectId" | "agent" | "trigger" | "operationId">,
+): string {
+  return JSON.stringify([
+    input.subjectId,
+    input.agent,
+    input.trigger,
+    input.operationId,
+  ]);
 }

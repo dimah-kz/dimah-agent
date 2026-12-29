@@ -1,3 +1,4 @@
+import { AgentError, SERVER_ERROR_STATUS } from "@dimah-agent/server";
 import type {
   AgentPlugin,
   AgentSubject,
@@ -13,10 +14,13 @@ import { createFumaLedger } from "../store/fuma-ledger";
 import type { AgentUsageClient } from "../fuma-db";
 import { assertTurnIds, isUsageId } from "../schema/identifiers";
 import { tokenFields, type HistoryApi } from "../store/history";
+import { memoryStore } from "../store/ledger";
 import type {
   BudgetSnapshot,
   TurnKey,
-  UsageLedger,
+  MemoryLedger,
+  RecoveryInput,
+  SettlementResult,
   UsageQuote,
   UsageMetadata,
 } from "../store/ledger";
@@ -25,45 +29,60 @@ import { usageEndpoints } from "./endpoints";
 const DEFAULT_PENDING_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_LIABLE_TTL_MS = 60 * 60 * 1000;
 
-type UsageStore =
+type StorageOptions =
   | { client: AgentUsageClient; ledger?: never }
-  | { client?: never; ledger: UsageLedger };
+  | { client?: never; ledger: MemoryLedger };
 
-type PricingContext<Subject extends AgentSubject> = Pick<
-  TurnContext<Subject>,
+type PricingContext<Subject extends AgentSubject, Context> = Pick<
+  TurnContext<Subject, Context>,
   | "agent"
   | "subject"
   | "attemptId"
   | "trigger"
+  | "context"
+  | "operationId"
+  | "source"
   | "userMessageId"
   | "modelId"
   | "provider"
 >;
 
-export type UsageOptions<Subject extends AgentSubject = AgentSubject> =
-  UsageStore & {
-    toCredits: (
-      input: PricingContext<Subject> &
-        Pick<SettleContext<Subject>, "usage" | "steps"> & {
-          pricingVersion?: string;
-        },
-    ) => number | Promise<number>;
-    quote: (input: PricingContext<Subject>) => UsageQuote | Promise<UsageQuote>;
-    /** Successful turn with neither input nor output tokens reported. Defaults to "hold". */
-    unreportedUsage?: "hold" | "toCredits";
-    pendingTtlMs?: number;
-    liableTtlMs?: number;
-    /**
-     * Who may read a budget over HTTP. The in-process `budget()` call does not
-     * use this check.
-     */
-    canReadBudget: (input: {
-      subject: Subject;
-      id: string;
-    }) => boolean | Promise<boolean>;
-  };
+export type UsageOptions<
+  Subject extends AgentSubject = AgentSubject,
+  Context = unknown,
+> = StorageOptions & {
+  toCredits: (
+    input: PricingContext<Subject, Context> &
+      Pick<SettleContext<Subject, Context>, "usage" | "steps"> & {
+        pricingVersion?: string;
+      },
+  ) => number | Promise<number>;
+  quote: (
+    input: PricingContext<Subject, Context>,
+  ) => UsageQuote | Promise<UsageQuote>;
+  /** Successful turn with neither input nor output tokens reported. Defaults to "hold". */
+  unreportedUsage?: "hold" | "toCredits";
+  /** Persist the reported usage for a trusted settlement retry, even if pricing failed. */
+  onSettlementFailure?: (event: {
+    error: unknown;
+    recovery: Omit<RecoveryInput, "credits"> & { credits?: number };
+    pricingVersion?: string;
+    steps: SettleContext["steps"];
+  }) => void | Promise<void>;
+  pendingTtlMs?: number;
+  liableTtlMs?: number;
+  /**
+   * Who may read a budget over HTTP. The in-process `budget()` call does not
+   * use this check.
+   */
+  canReadBudget: (input: {
+    subject: Subject;
+    id: string;
+  }) => boolean | Promise<boolean>;
+};
 
 export interface UsageApi extends HistoryApi {
+  recoverSettlement: (input: RecoveryInput) => Promise<SettlementResult>;
   budget: (input: { id: string }) => Promise<BudgetSnapshot>;
   releaseExpired: (input?: { now?: Date }) => Promise<{
     released: number;
@@ -71,15 +90,18 @@ export interface UsageApi extends HistoryApi {
   }>;
 }
 
-export type UsagePlugin<Subject extends AgentSubject = AgentSubject> =
-  AgentPlugin<Subject> & {
-    id: "usage";
-    api: UsageApi;
-  };
+export type UsagePlugin<
+  Subject extends AgentSubject = AgentSubject,
+  Context = unknown,
+> = AgentPlugin<Subject, Context> & {
+  id: "usage";
+  api: UsageApi;
+};
 
-export function usage<Subject extends AgentSubject = AgentSubject>(
-  options: UsageOptions<Subject>,
-): UsagePlugin<Subject> {
+export function usage<
+  Subject extends AgentSubject = AgentSubject,
+  Context = unknown,
+>(options: UsageOptions<Subject, Context>): UsagePlugin<Subject, Context> {
   const pendingTtlMs = options.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS;
   const liableTtlMs = options.liableTtlMs ?? DEFAULT_LIABLE_TTL_MS;
   const unreported = options.unreportedUsage ?? "hold";
@@ -100,7 +122,11 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
   if (Boolean(options.client) === Boolean(options.ledger)) {
     throw new Error("usage() needs exactly one of client or ledger.");
   }
-  const ledger = options.ledger ?? createFumaLedger(options.client);
+  const ledger = options.client
+    ? createFumaLedger(options.client)
+    : options.ledger[memoryStore];
+  if (!ledger)
+    throw new TypeError("Expected a ledger from @dimah-agent/usage/testing.");
 
   // Bind the rate card chosen at admission to this attempt, including
   // overlapping jobs using different prices for the same subject.
@@ -110,6 +136,35 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
   >();
 
   const api: UsageApi = {
+    async recoverSettlement({
+      id,
+      credits,
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens,
+    }) {
+      const tokens = {
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens,
+      };
+      validateTokens(tokens);
+      assertCredits(credits, "credits");
+      const hold = await ledger.getHold({ id });
+      if (!hold) return { status: "not-liable" };
+      return ledger.settle({
+        holdId: id,
+        agent: hold.agent,
+        subjectId: hold.subjectId,
+        userMessageId: hold.userMessageId,
+        credits,
+        ...tokens,
+      });
+    },
     getHold: (input) => ledger.getHold(input),
     listHolds: (input) => ledger.listHolds(input),
     summary: (input) => ledger.summary(input),
@@ -143,6 +198,7 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
         await ledger.admit({
           ...reservation(ctx),
           trigger: ctx.trigger,
+          operationId: ctx.operationId,
           provider: ctx.provider,
           modelId: ctx.modelId,
           quote,
@@ -172,29 +228,57 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
           cacheWriteTokens: ctx.usage.inputTokenDetails.cacheWriteTokens,
           reasoningTokens: ctx.usage.outputTokenDetails.reasoningTokens,
         };
-        for (const field of tokenFields) {
-          const value = tokens[field];
-          if (value !== undefined) assertCredits(value, field);
-        }
-        const missing =
-          tokens.inputTokens === undefined && tokens.outputTokens === undefined;
-        const credits =
-          missing && unreported === "hold"
-            ? quote.hold
-            : assertCredits(
-                await options.toCredits({
-                  ...pricingContext(ctx),
-                  pricingVersion: quote.pricingVersion,
-                  usage: ctx.usage,
-                  steps: ctx.steps,
-                }),
-                "toCredits",
+        let credits: number | undefined;
+        try {
+          validateTokens(tokens);
+          const missing =
+            tokens.inputTokens === undefined &&
+            tokens.outputTokens === undefined;
+          credits =
+            missing && unreported === "hold"
+              ? quote.hold
+              : assertCredits(
+                  await options.toCredits({
+                    ...pricingContext(ctx),
+                    pricingVersion: quote.pricingVersion,
+                    usage: ctx.usage,
+                    steps: ctx.steps,
+                  }),
+                  "toCredits",
+                );
+          const result = await ledger.settle({
+            ...reservation(ctx),
+            credits,
+            ...tokens,
+          });
+          if (result.status === "expired" || result.status === "not-liable") {
+            throw new AgentError(
+              "SETTLEMENT_FAILED",
+              SERVER_ERROR_STATUS.SETTLEMENT_FAILED,
+              result.status === "expired"
+                ? "The hold expired before settlement."
+                : "The hold is no longer liable.",
+            );
+          }
+        } catch (error) {
+          if (options.onSettlementFailure) {
+            try {
+              await options.onSettlementFailure({
+                error,
+                recovery: { id: ctx.attemptId, credits, ...tokens },
+                pricingVersion: quote.pricingVersion,
+                steps: ctx.steps,
+              });
+            } catch (reportError) {
+              throw new AggregateError(
+                [error, reportError],
+                "Settlement and recovery reporting failed.",
+                { cause: reportError },
               );
-        await ledger.settle({
-          ...reservation(ctx),
-          credits,
-          ...tokens,
-        });
+            }
+          }
+          throw error;
+        }
       },
       async release(ctx) {
         pricing.delete(ctx.attemptId);
@@ -208,24 +292,37 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
   };
 }
 
-function pricingContext<Subject extends AgentSubject>({
+function pricingContext<Subject extends AgentSubject, Context>({
   agent,
   subject,
   attemptId,
   trigger,
   userMessageId,
+  context,
+  source,
+  operationId,
   provider,
   modelId,
-}: TurnContext<Subject>): PricingContext<Subject> {
+}: TurnContext<Subject, Context>): PricingContext<Subject, Context> {
   return {
     agent,
     subject,
     attemptId,
     trigger,
     userMessageId,
+    context,
+    source,
+    operationId,
     provider,
     modelId,
   };
+}
+
+function validateTokens(tokens: Omit<RecoveryInput, "id" | "credits">) {
+  for (const field of tokenFields) {
+    const value = tokens[field];
+    if (value !== undefined) assertCredits(value, field);
+  }
 }
 
 function reservation(ctx: TurnContext): TurnKey {

@@ -36,14 +36,28 @@ Content-Type: application/json
 `DefaultChatTransport` builds this body for `useChat`. For a custom client,
 send the session credentials your app reads in `resolveSubject`.
 
-| Field           | Rule                                                                       |
-| --------------- | -------------------------------------------------------------------------- |
-| `messages`      | Must pass the AI SDK's `validateUIMessages` check.                         |
-| `messages[].id` | The last user message identifies the turn. Keep its ID on retries.         |
-| `trigger`       | Defaults to `submit-message`. Use `regenerate-message` for a fresh answer. |
+| Field           | Rule                                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------- |
+| `messages`      | Must pass the AI SDK's `validateUIMessages` check.                                             |
+| `messages[].id` | The last user message identifies the turn. Keep its ID on retries.                             |
+| `trigger`       | Defaults to `submit-message`. Use `regenerate-message` for a fresh answer.                     |
+| `operationId`   | On regeneration, use a stable ID for the requested answer. Defaults to the target `messageId`. |
 
 The top-level `id` identifies a chat, which can contain many turns.
 `resume-stream` returns `409 STREAM_NOT_RESUMABLE`.
+
+## Regenerate an answer
+
+```ts
+await regenerate({ messageId: assistant.id });
+```
+
+Pass the target assistant ID to the AI SDK's `regenerate`. For multiple
+intentional regenerations of the same target, pass
+`regenerate({ messageId: assistant.id, body: { operationId } })` with a
+distinct ID per action. Save that ID for retries. Omitting both IDs returns
+`400 OPERATION_ID_REQUIRED`. A normal submit always uses the last user message
+ID. See [retry rules](/docs/usage/holds).
 
 ## Trusted history
 
@@ -65,9 +79,42 @@ The server rejects browser messages with the `system` role before calling
 this hook. By default it forwards the other validated messages. Treat
 browser-supplied assistant messages, tool results and metadata as untrusted.
 
-The hook also receives `agent`, `trigger` and `request`. It can supply trusted
+The hook also receives `agent`, `context`, `trigger` and `request`. It can supply trusted
 system context. Its result must pass UI message validation and preserve
 the last user message ID. A failed check stops admission. Jobs skip this hook.
+
+## Continue a tool call
+
+```ts
+const support = {
+  model,
+  connect,
+  policy,
+  async prepareMessages({ subject, agent, trigger, messages }) {
+    if (trigger !== "continue") return loadChatHistory(subject.id, messages);
+    const step = await verifyPendingStep({ subject, agent, messages });
+    return { messages: step.history, operationId: step.id };
+  },
+} satisfies AgentDefinition;
+```
+
+For tools with `needsApproval`, submit the AI SDK approval response through
+the usual transport. The server derives `continue` from an approval response
+or a tool result in the final assistant step of a submit. Sending `continue`
+as the request trigger is invalid.
+
+Implement `verifyPendingStep` in the app. Check ownership, agent, user message,
+pending call IDs, tool names, original inputs and each decision against server
+records. Rebuild the history from those records and give the step one stable ID
+across retries. Never wrap the browser's messages in a trusted result.
+Reject unknown or stale calls. For other turns, `loadChatHistory` supplies
+the ordinary message array.
+
+Continuations require a `TrustedContinuation` result from `prepareMessages`.
+Unverified continuations and approval responses in ordinary history return
+`403 CONTINUATION_FORBIDDEN` before tools open. With usage enabled, each
+verified step reserves its own credits and reusing a settled ID cannot
+execute the tool again.
 
 ## Response
 

@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { dimahAgent } from "@dimah-agent/server";
-import { usage, createMemoryLedger } from "@dimah-agent/usage";
+import { usage } from "@dimah-agent/usage";
+import { createMemoryLedger } from "@dimah-agent/usage/testing";
 import { MockLanguageModelV4 } from "ai/test";
 
 const subject = { id: "arya", orgId: "team", plan: "pro" };
 const agents = dimahAgent({
   resolveSubject: async ({ request }) =>
     request.headers.has("cookie") ? subject : null,
+  resolveContext: async ({ subject }) => ({ projectId: subject.orgId }),
   agents: {
     summary: {
       model: new MockLanguageModelV4({
@@ -20,16 +22,18 @@ const agents = dimahAgent({
           warnings: [],
         }),
       }),
-      authorize: ({ subject, trigger }) =>
-        subject.plan === "pro" && trigger === "generate",
+      authorize: ({ subject, trigger, context }) =>
+        context.projectId === subject.orgId &&
+        subject.plan === "pro" &&
+        trigger === "generate",
     },
   },
   plugins: ({ agentNames }) => [
     usage({
       ledger: createMemoryLedger(),
-      quote: ({ subject }) => ({
+      quote: ({ context }) => ({
         hold: 20,
-        budgets: [{ id: subject.orgId, limit: 100 }],
+        budgets: [{ id: context.projectId, limit: 100 }],
         metadata: { agents: agentNames.join(",") },
       }),
       toCredits: ({ steps, subject }) =>
@@ -50,9 +54,18 @@ const typo: Job["agent"] = "sumary";
 // @ts-expect-error A job must supply the complete resolved subject.
 const incomplete: Job["subject"] = { id: subject.id };
 
+// @ts-expect-error The job needs the context resolved for chat.
+const missingContext: Job = {
+  agent: "summary",
+  subject,
+  prompt: "hello",
+  idempotencyKey: "job",
+};
+
 const result = await agents.api.generate({
   agent: "summary",
   subject,
+  context: { projectId: subject.orgId },
   prompt: "hello",
   idempotencyKey: "job",
 });

@@ -4,6 +4,7 @@ import {
   createRouter,
   type Endpoint,
 } from "better-call";
+import { addRoute, createRouter as createMatcher, findRoute } from "rou3";
 import { reportError, type ErrorHandler } from "../turn/attempt";
 import type { AgentDefinition } from "../turn/begin";
 import { agentError, errorResponse, isAgentError } from "../error";
@@ -12,13 +13,21 @@ import { assertJsonContentType, readCappedBody } from "./body";
 import { AGENT_ROUTES } from "./routes";
 import { runTurn } from "./turn";
 
-export function createAgentRouter<Subject extends AgentSubject>(options: {
+export function createAgentRouter<
+  Subject extends AgentSubject,
+  Context,
+>(options: {
   basePath: string;
   resolveSubject: (ctx: {
     request: Request;
   }) => Promise<Subject | null> | Subject | null;
-  agents: ReadonlyMap<string, AgentDefinition<Subject>>;
-  plugins: readonly AgentPlugin<Subject>[];
+  resolveContext?: (input: {
+    request: Request;
+    subject: Subject;
+    agent: string;
+  }) => Context | Promise<Context>;
+  agents: ReadonlyMap<string, AgentDefinition<Subject, Context>>;
+  plugins: readonly AgentPlugin<Subject, Context>[];
   pluginEndpoints: Record<string, Endpoint>;
   maxRequestBodySize: number;
   onError?: ErrorHandler<Subject>;
@@ -41,12 +50,51 @@ export function createAgentRouter<Subject extends AgentSubject>(options: {
         request: ctx.request,
         agentName,
         resolveSubject: options.resolveSubject,
+        resolveContext: options.resolveContext,
         agents: options.agents,
         plugins: options.plugins,
         onError: options.onError,
       });
     },
   );
+
+  // Match plugin patterns with the same router as better-call, without
+  // invoking their handlers or reading a body for a disallowed method.
+  const methods = createMatcher<string>();
+  for (const endpoint of Object.values(options.pluginEndpoints)) {
+    if (endpoint.path)
+      addRoute(
+        methods,
+        String(endpoint.options.method),
+        endpoint.path,
+        endpoint.path,
+      );
+  }
+  function methodError(request: Request) {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith(options.basePath + "/")) return;
+    const path = pathname.slice(options.basePath.length);
+    if (path.includes("//")) return;
+    const allowed = ["GET", "POST"].filter((method) => {
+      const match = findRoute(methods, method, path);
+      if (match && match.data.endsWith("/") === path.endsWith("/")) return true;
+      if (method !== "POST" || path.includes("/", 1)) return false;
+      try {
+        return options.agents.has(decodeURIComponent(path.slice(1)));
+      } catch {
+        return false;
+      }
+    });
+    if (!allowed.length || allowed.includes(request.method)) return;
+    const response = errorResponse(
+      agentError(
+        "METHOD_NOT_ALLOWED",
+        "This route does not accept the request method.",
+      ),
+    );
+    response.headers.set("Allow", allowed.join(", "));
+    return response;
+  }
 
   const router = createRouter(
     { turn, ...options.pluginEndpoints },
@@ -58,6 +106,8 @@ export function createAgentRouter<Subject extends AgentSubject>(options: {
         resolveSubject: options.resolveSubject,
       },
       onRequest: async (request) => {
+        const denied = methodError(request);
+        if (denied) return denied;
         if (request.method !== "POST") return request;
         assertJsonContentType(request);
         const body = await readCappedBody(request, options.maxRequestBodySize);

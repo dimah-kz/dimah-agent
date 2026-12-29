@@ -9,13 +9,20 @@ import type { AgentDefinition, GenerateOutcome } from "./turn/begin";
 
 export interface DimahAgentOptions<
   Subject extends AgentSubject,
-  Plugins extends readonly AgentPlugin<Subject>[],
+  Plugins extends readonly AgentPlugin<Subject, Context>[],
   Name extends string = string,
+  Context = undefined,
 > {
   resolveSubject: (ctx: {
     request: Request;
   }) => Promise<Subject | null> | Subject | null;
-  agents: Record<Name, AgentDefinition<Subject>>;
+  /** Resolve app-owned HTTP context once. Jobs supply the same type directly. */
+  resolveContext?: (input: {
+    request: Request;
+    subject: Subject;
+    agent: Name;
+  }) => Context | Promise<Context>;
+  agents: Record<Name, AgentDefinition<Subject, Context>>;
   /** The factory runs once, with the subject type inferred from resolveSubject. */
   plugins?: Plugins | ((config: { agentNames: readonly Name[] }) => Plugins);
   /** Server-side only. Reporting failures cannot block a turn. */
@@ -28,12 +35,15 @@ export interface DimahAgentOptions<
 
 export type DimahAgent<
   Subject extends AgentSubject,
-  Plugins extends readonly AgentPlugin<Subject>[],
+  Plugins extends readonly AgentPlugin<Subject, Context>[],
   Name extends string = string,
+  Context = undefined,
 > = {
   handler: (request: Request) => Promise<Response>;
   api: {
-    generate: (input: GenerateInput<Subject, Name>) => Promise<GenerateOutcome>;
+    generate: (
+      input: GenerateInput<Subject, Name, Context>,
+    ) => Promise<GenerateOutcome>;
   };
   $ERROR_CODES: Record<string, number>;
   /** Routes the handler serves, including `basePath`. */
@@ -44,13 +54,24 @@ export type { GenerateInput };
 
 export function dimahAgent<
   Subject extends AgentSubject,
-  const Plugins extends readonly AgentPlugin<Subject>[] =
+  const Plugins extends readonly AgentPlugin<Subject, Context>[] =
     readonly AgentPlugin<Subject>[],
   Name extends string = string,
+  Context = undefined,
 >(
-  options: DimahAgentOptions<Subject, Plugins, Name>,
-): DimahAgent<Subject, Plugins, Name> {
-  const definitions: Record<string, AgentDefinition<Subject>> = options.agents;
+  options: DimahAgentOptions<Subject, Plugins, Name, Context>,
+): DimahAgent<Subject, Plugins, Name, Context> {
+  if (
+    options.resolveContext !== undefined &&
+    typeof options.resolveContext !== "function"
+  ) {
+    throw new TypeError("resolveContext must be a function.");
+  }
+  const resolveContext = options.resolveContext;
+  const definitions: Record<
+    string,
+    AgentDefinition<Subject, Context>
+  > = options.agents;
   const agents = new Map(Object.entries(definitions));
   const configured =
     typeof options.plugins === "function"
@@ -59,7 +80,7 @@ export function dimahAgent<
   if (!Array.isArray(configured)) {
     throw new TypeError("Expected an array of agent plugins.");
   }
-  const plugins: AgentPlugin<Subject>[] = [...configured];
+  const plugins: AgentPlugin<Subject, Context>[] = [...configured];
   const applied = applyPlugins(plugins);
   for (const [name, agent] of agents) {
     if (
@@ -94,6 +115,9 @@ export function dimahAgent<
       basePath,
       onError: options.onError,
       resolveSubject: options.resolveSubject,
+      resolveContext: resolveContext
+        ? (input) => resolveContext({ ...input, agent: input.agent as Name })
+        : undefined,
       agents,
       plugins,
       pluginEndpoints: applied.endpoints,
@@ -101,11 +125,16 @@ export function dimahAgent<
     }),
     routes: publicRoutes(basePath, applied.routes),
     api: {
-      generate: createGenerate({ agents, plugins, onError: options.onError }),
+      generate: createGenerate({
+        agents,
+        plugins,
+        requiresContext: !!options.resolveContext,
+        onError: options.onError,
+      }),
     },
     $ERROR_CODES: applied.errorCodes,
     ...applied.apis,
-  } as DimahAgent<Subject, Plugins, Name>;
+  } as DimahAgent<Subject, Plugins, Name, Context>;
 }
 
 function normalizeBasePath(basePath: string): string {

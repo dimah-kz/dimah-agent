@@ -19,8 +19,8 @@ export interface AppliedPlugins {
 }
 
 /** Merge plugin ids, methods, endpoints, and error codes once, at startup. */
-export function applyPlugins<Subject extends AgentSubject>(
-  plugins: readonly AgentPlugin<Subject>[],
+export function applyPlugins<Subject extends AgentSubject, Context>(
+  plugins: readonly AgentPlugin<Subject, Context>[],
 ): AppliedPlugins {
   const errorCodes: Record<string, number> = { ...SERVER_ERROR_STATUS };
   const apis: Record<string, object> = {};
@@ -50,8 +50,8 @@ export function applyPlugins<Subject extends AgentSubject>(
   return { errorCodes, apis, endpoints, routes };
 }
 
-function collectEndpoints<Subject extends AgentSubject>(
-  plugin: AgentPlugin<Subject>,
+function collectEndpoints<Subject extends AgentSubject, Context>(
+  plugin: AgentPlugin<Subject, Context>,
   endpoints: Record<string, Endpoint>,
   routes: { method: string; path: string }[],
   seenRoutes: Set<string>,

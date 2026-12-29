@@ -3,14 +3,24 @@ import { increment } from "fumadb/query";
 import { AgentError } from "@dimah-agent/server";
 import { fumaHistory } from "./fuma-history";
 import { asNumber, usageError } from "./credits";
-import { USAGE_SCHEMA_VERSION, type AgentUsageClient } from "../fuma-db";
-import type { AdmitInput, TurnKey, UsageLedger } from "./ledger";
+import {
+  USAGE_SCHEMA_VERSION,
+  currentOrm,
+  type AgentUsageClient,
+  type UsageOrm as Orm,
+} from "../fuma-db";
+import {
+  sourceFor,
+  type AdmitInput,
+  type TurnKey,
+  type UsageStore,
+  type SettlementResult,
+} from "./ledger";
 
-type Orm = ReturnType<AgentUsageClient["orm"]>;
 const MAX_CREDITS = BigInt(Number.MAX_SAFE_INTEGER);
 const EXPIRY_BATCH_SIZE = 100;
 
-export function createFumaLedger(client: AgentUsageClient): UsageLedger {
+export function createFumaLedger(client: AgentUsageClient): UsageStore {
   async function withStore<T>(run: (db: Orm) => Promise<T>): Promise<T> {
     try {
       const version = await client.version();
@@ -23,7 +33,7 @@ export function createFumaLedger(client: AgentUsageClient): UsageLedger {
           ),
         );
       }
-      return await run(client.orm(version));
+      return await run(currentOrm(client));
     } catch (error) {
       if (error instanceof AgentError) throw error;
       throw usageError("STORE_UNAVAILABLE", "The usage store failed.", error);
@@ -104,8 +114,8 @@ export function createFumaLedger(client: AgentUsageClient): UsageLedger {
 
     settle(input) {
       return withStore((db) =>
-        db.transaction(async (tx) => {
-          await closeHold(tx, input, {
+        db.transaction(async (tx): Promise<SettlementResult> => {
+          const changed = await closeHold(tx, input, {
             reason: "usage",
             credits: BigInt(input.credits),
             inputTokens: input.inputTokens,
@@ -114,6 +124,23 @@ export function createFumaLedger(client: AgentUsageClient): UsageLedger {
             cacheWriteTokens: input.cacheWriteTokens,
             reasoningTokens: input.reasoningTokens,
           });
+          if (changed) return { status: "settled" };
+          // An expiry worker or another settlement may have won the same row.
+          const hold = await tx.findFirst("usageHold", {
+            select: ["status", "closeReason"],
+            where: (b) =>
+              b.and(
+                b("id", "=", input.holdId),
+                b("subjectId", "=", input.subjectId),
+                b("agent", "=", input.agent),
+                b("userMessageId", "=", input.userMessageId),
+              ),
+          });
+          if (hold?.closeReason === "expired") return { status: "expired" };
+          return {
+            status:
+              hold?.status === "settled" ? "already-settled" : "not-liable",
+          };
         }),
       );
     },
@@ -200,6 +227,8 @@ async function openHold(tx: Orm, input: AdmitInput): Promise<void> {
       agent: input.agent,
       userMessageId: input.userMessageId,
       trigger: input.trigger,
+      operationId: input.operationId,
+      source: sourceFor(input.trigger),
       modelId: input.modelId ?? null,
       provider: input.provider ?? null,
       pricingVersion: input.quote.pricingVersion ?? null,
@@ -219,14 +248,15 @@ async function openHold(tx: Orm, input: AdmitInput): Promise<void> {
     }
     throw error;
   }
-  if (input.trigger === "regenerate-message") return;
+
   const settled = await tx.findFirst("usageHold", {
     select: ["id"],
     where: (b) =>
       b.and(
         b("subjectId", "=", input.subjectId),
         b("agent", "=", input.agent),
-        b("userMessageId", "=", input.userMessageId),
+        b("trigger", "=", input.trigger),
+        b("operationId", "=", input.operationId),
         b("status", "=", "settled"),
       ),
   });
@@ -240,7 +270,10 @@ async function openHold(tx: Orm, input: AdmitInput): Promise<void> {
         b.and(
           b("subjectId", "=", input.subjectId),
           b("agent", "=", input.agent),
-          b("userMessageId", "=", input.userMessageId),
+          b("operationId", "=", input.operationId),
+          input.trigger === "generate" || input.trigger === "submit-message"
+            ? b("trigger", "in", [input.trigger, "legacy"])
+            : b("trigger", "=", input.trigger),
         ),
     }));
   if (previousSettlement)

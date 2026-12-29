@@ -24,7 +24,8 @@ job result, or the ID reported by [onError](/docs/errors). `getHold`
 returns `null` if no retained hold matches. A failure before admission can
 have an attempt ID without a reservation.
 
-Each hold includes the turn key, state, deadlines, budget limits, reserved and
+Each hold includes `source`, `trigger`, `operationId`, `userMessageId`,
+state, deadlines, budget limits, reserved and
 settled credits, and [pricing details](/docs/usage/quote). The ledger keeps
 token counts for input, output, cache reads, cache writes and reasoning when
 reported. The ledger does not capture prompts or model responses.
@@ -81,6 +82,6 @@ date, across all budgets. The optional limit is 1 to 100 and defaults to 100.
 Repeat until `pruned` is zero.
 
 Open holds and budget balances stay intact. The ledger retains one compact
-record per distinct settled turn with the subject ID, agent, message ID and
-an attempt ID. Replays still return `TURN_SETTLED`. Regeneration and retries
+record per settled operation with the subject ID, agent, trigger, operation ID,
+message ID and an attempt ID. Replays still return `TURN_SETTLED`. Regeneration and retries
 of released attempts follow the usual [retry rules](/docs/usage/holds).

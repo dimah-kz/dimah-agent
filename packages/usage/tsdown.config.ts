@@ -10,6 +10,7 @@ export default packageConfig({
   entry: [
     "src/index.ts",
     "src/cli.ts",
+    "src/testing.ts",
     "src/adapters/drizzle.ts",
     "src/adapters/kysely.ts",
     "src/adapters/prisma.ts",

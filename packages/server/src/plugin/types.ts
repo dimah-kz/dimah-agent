@@ -6,20 +6,27 @@ export interface AgentSubject {
   id: string;
 }
 
-export type TurnTrigger = "submit-message" | "regenerate-message" | "generate";
+export type TurnTrigger =
+  "submit-message" | "regenerate-message" | "continue" | "generate";
 
 /** Shared by every plugin hook for one turn. */
-export interface TurnContext<Subject extends AgentSubject = AgentSubject> {
+export interface TurnContext<
+  Subject extends AgentSubject = AgentSubject,
+  Context = unknown,
+> {
   /** Unique to this attempt, even when the caller retries the same message. */
   readonly attemptId: string;
   /** Model configured for this turn. A string model has no explicit provider. */
   readonly modelId?: string;
   readonly provider?: string;
-  subject: Subject;
-  agent: string;
-  userMessageId: string;
-  trigger: TurnTrigger;
-  request?: Request;
+  readonly source: "chat" | "job";
+  readonly operationId: string;
+  readonly context: Context;
+  readonly subject: Subject;
+  readonly agent: string;
+  readonly userMessageId: string;
+  readonly trigger: TurnTrigger;
+  readonly request?: Request;
 }
 
 /** Pricing data for one completed AI SDK step, without messages or tool results. */
@@ -32,9 +39,10 @@ export interface StepUsage {
 
 export interface SettleContext<
   Subject extends AgentSubject = AgentSubject,
-> extends TurnContext<Subject> {
+  Context = unknown,
+> extends TurnContext<Subject, Context> {
   /** Sum of every step. In AI SDK 7.1 this is `usage` on the end event. */
-  usage: LanguageModelUsage;
+  readonly usage: LanguageModelUsage;
   readonly steps: readonly StepUsage[];
 }
 
@@ -54,25 +62,30 @@ export interface PluginEndpointContext<
  * It must not start the model. `api` is mounted on the instance under `id`.
  * Each endpoint path sits under `/{id}/`.
  */
-export interface AgentPlugin<Subject extends AgentSubject = AgentSubject> {
+export interface AgentPlugin<
+  Subject extends AgentSubject = AgentSubject,
+  Context = unknown,
+> {
   id: string;
   errorCodes?: Readonly<Record<string, number>>;
   api?: object;
   endpoints?: Readonly<Record<string, Endpoint>>;
   hooks?: {
     /** Runs before the provider. Throw `AgentError` to deny the turn. */
-    admit?: (ctx: TurnContext<Subject>) => Promise<void> | void;
+    admit?: (ctx: TurnContext<Subject, Context>) => Promise<void> | void;
     /** Runs immediately before `streamText` or `generateText`. */
-    beforeProvider?: (ctx: TurnContext<Subject>) => Promise<void> | void;
+    beforeProvider?: (
+      ctx: TurnContext<Subject, Context>,
+    ) => Promise<void> | void;
     /** Provider usage arrived. */
-    settle?: (ctx: SettleContext<Subject>) => Promise<void> | void;
-    /** The provider was never called. Release anything `admit` reserved. */
-    release?: (ctx: TurnContext<Subject>) => Promise<void> | void;
+    settle?: (ctx: SettleContext<Subject, Context>) => Promise<void> | void;
+    /** No provider call or tool execution started. Release anything `admit` reserved. */
+    release?: (ctx: TurnContext<Subject, Context>) => Promise<void> | void;
     /**
-     * The provider was called and usage never arrived.
+     * A model call or tool execution started and usage never arrived.
      * A reservation stays charged.
      */
-    abandon?: (ctx: TurnContext<Subject>) => Promise<void> | void;
+    abandon?: (ctx: TurnContext<Subject, Context>) => Promise<void> | void;
   };
 }
 

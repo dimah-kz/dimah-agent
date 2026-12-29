@@ -17,6 +17,8 @@ const usageHold = table("dimah_agent_usage_hold", {
   subjectId: column("subject_id", "varchar(255)"),
   agent: column("agent", "varchar(255)"),
   userMessageId: column("user_message_id", "varchar(255)"),
+  source: column("source", "varchar(8)").defaultTo("chat"),
+  operationId: column("operation_id", "varchar(255)").defaultTo(""),
   modelId: column("model_id", "string").nullable(),
   provider: column("provider", "string").nullable(),
   pricingVersion: column("pricing_version", "varchar(255)").nullable(),
@@ -43,7 +45,15 @@ const usageHold = table("dimah_agent_usage_hold", {
   .unique("dimah_agent_usage_hold_turn_uk", [
     "subjectId",
     "agent",
+    "source",
     "userMessageId",
+    "active",
+  ])
+  .unique("dimah_agent_usage_hold_operation_uk", [
+    "subjectId",
+    "agent",
+    "trigger",
+    "operationId",
     "active",
   ])
   .index("dimah_agent_usage_hold_history_idx", ["createdAt", "id"])
@@ -73,13 +83,17 @@ const usageSettledTurn = table("dimah_agent_usage_settled_turn", {
   subjectId: column("subject_id", "varchar(255)"),
   agent: column("agent", "varchar(255)"),
   userMessageId: column("user_message_id", "varchar(255)"),
+  // A compact 1.0 key has no source. It must still protect either caller.
+  trigger: column("turn_trigger", "varchar(32)").defaultTo("legacy"),
+  operationId: column("operation_id", "varchar(255)").defaultTo(""),
 }).unique("dimah_agent_usage_settled_turn_uk", [
   "subjectId",
   "agent",
-  "userMessageId",
+  "trigger",
+  "operationId",
 ]);
 
-const version = "1.0.0";
+const version = "1.1.0";
 const tables = { usageBudget, usageHold, usageHoldBudget, usageSettledTurn };
 const relations = {
   usageBudget: (r) => ({ holdBudgets: r.many("usageHoldBudget") }),
@@ -99,4 +113,30 @@ const relations = {
 type UsageSchema = ReturnType<
   typeof schema<typeof version, typeof tables, typeof relations>
 >;
-export const usageSchema: UsageSchema = schema({ version, tables, relations });
+export const usageSchema: UsageSchema = schema({
+  version,
+  tables,
+  relations,
+  async up(ctx) {
+    // Populate existing rows before creating the new unique indexes.
+    const operations = await ctx.auto();
+    const before = operations.filter(
+      (op) => op.type !== "add-unique-constraint",
+    );
+    const indexes = operations.filter(
+      (op) => op.type === "add-unique-constraint",
+    );
+    return [
+      ...before,
+      {
+        type: "custom",
+        sql: `UPDATE dimah_agent_usage_hold SET operation_id = user_message_id, source = CASE WHEN turn_trigger = 'generate' THEN 'job' ELSE 'chat' END WHERE operation_id = ''`,
+      },
+      {
+        type: "custom",
+        sql: `UPDATE dimah_agent_usage_settled_turn SET operation_id = user_message_id WHERE operation_id = ''`,
+      },
+      ...indexes,
+    ];
+  },
+});

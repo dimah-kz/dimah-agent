@@ -13,7 +13,5 @@ packages:
 - **Pricing.** Each hold records the configured model, provider, optional pricing version and metadata, and reported cache and reasoning counts.
 - **History.** `listHolds()` and `summary()` read retained attempts from server code.
 - **Retention.** `pruneHistory()` removes closed attempts while preserving balances and settled replay keys.
-
 - **Chat.** Set system messages in agent instructions or `prepareMessages`. Browser system messages return `INVALID_BODY`.
 - **Failures.** Jobs throw `AgentError` with an attempt ID and a retry hint.
-- **Custom ledgers.** `UsageLedger` includes the four history methods.

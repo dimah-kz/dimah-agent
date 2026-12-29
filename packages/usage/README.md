@@ -10,7 +10,7 @@ npm i @dimah-agent/server @dimah-agent/usage ai@^7.1.15
 Keep both `@dimah-agent` packages on the same version. [Create the tables](https://agent.dimah.dev/docs/usage/schema)
 in PostgreSQL or SQLite using Drizzle, Prisma, or Kysely.
 
-The current schema is `1.0.0`. Keep the four `dimah_agent_usage_*` tables
+The current schema is `1.1.0`. Keep the four `dimah_agent_usage_*` tables
 and FumaDB's settings table together. Enable foreign keys on every SQLite
 connection.
 
@@ -66,6 +66,7 @@ until cleanup.
 Use stable, nonblank IDs of at most 255 UTF-16 code units, including any
 tenant and period prefixes. Pass exactly one store to `usage()`. Use
 `client` for a database or `ledger: createMemoryLedger()` for tests.
+Import `createMemoryLedger` from `@dimah-agent/usage/testing`.
 
 ## Read balances and clean up holds
 
@@ -74,6 +75,11 @@ tenant and period prefixes. Pass exactly one store to `usage()`. Use
 
 Schedule `agents.usage.releaseExpired()` to refund expired pending holds and
 keep the full amount for expired liable holds. See [holds and retries](https://agent.dimah.dev/docs/usage/holds).
+
+Use `onSettlementFailure` to persist a failed charge in your app. A trusted
+worker can call `agents.usage.recoverSettlement` with that attempt's ID,
+credits and token counts. A second recovery leaves the charge unchanged.
+Cleanup decisions are final.
 
 ## Inspect usage on the server
 

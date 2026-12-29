@@ -1,6 +1,7 @@
 import { AgentError, dimahAgent } from "@dimah-agent/server";
 import { describe, expect, it, vi } from "vitest";
-import { createMemoryLedger } from "../store/memory-ledger";
+import { createMemoryLedger } from "../testing";
+import { memoryStore } from "../store/ledger";
 import { model, request } from "../test/chat";
 import { usage } from "./usage";
 
@@ -284,7 +285,9 @@ describe("usage plugin", () => {
     await expect(response.json()).resolves.toMatchObject({
       code: "QUOTA_EXCEEDED",
     });
-    await expect(ledger.budget("arya:month")).resolves.toMatchObject({
+    await expect(
+      ledger[memoryStore].budget("arya:month"),
+    ).resolves.toMatchObject({
       used: 0,
     });
   });
@@ -311,17 +314,20 @@ describe("usage plugin", () => {
     const response = await agents.handler(request("user-2"));
     expect(response.status).toBe(200);
     await response.text();
-    await expect(ledger.budget("arya:month")).resolves.toMatchObject({
+    await expect(
+      ledger[memoryStore].budget("arya:month"),
+    ).resolves.toMatchObject({
       used: 8,
     });
   });
 
   it("serves a budget the subject may read", async () => {
     const ledger = createMemoryLedger();
-    await ledger.admit({
+    await ledger[memoryStore].admit({
       subjectId: "arya",
       agent: "support",
       userMessageId: "seed",
+      operationId: "seed",
       holdId: "seed",
       trigger: "generate",
       quote: { hold: 20, budgets: [{ id: "arya:month", limit: 100 }] },
@@ -393,7 +399,9 @@ describe("usage plugin", () => {
       idempotencyKey: "job-1",
     });
     expect(result.text).toBe("ok");
-    await expect(ledger.budget("arya:month")).resolves.toMatchObject({
+    await expect(
+      ledger[memoryStore].budget("arya:month"),
+    ).resolves.toMatchObject({
       used: 8,
     });
   });
