@@ -1,0 +1,73 @@
+core:changelogs:
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### The handler routes turns through better-call\n\n`handler` serves `POST /api/agent/:agent` by default. `agents.routes` lists the routes at runtime. A path the router does not serve returns `ROUTE_NOT_FOUND`.\n"
+    filename: 2026-12-20-better-call-router.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Chat requests are capped and checked before a turn starts\n\n`handler` accepts only `application/json`, rejects a body over `maxRequestBodySize`, and validates messages with the AI SDK. An abort settles from finished steps when those steps reported tokens.\n"
+    filename: 2026-12-20-chat-request-limits.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Named agents start only after the server admits the turn\n\n`dimahAgent` serves a chat turn at `/api/agent/:agent`. The model and the tool allow-list stay on the server. `usage()` reserves every budget before the model is called and settles from provider usage.\n"
+    filename: 2026-12-20-named-agent-turns.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Plugins can mount HTTP endpoints under their id\n\n`createAgentEndpoint` adds a route under `/{pluginId}/`. The usage plugin serves `GET /usage/budget` when `canReadBudget` allows the signed-in subject.\n"
+    filename: 2026-12-20-plugin-endpoints.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Control agent access and price each model step\n\nUse `authorize` on an agent to check chat and job access before reserving credits or connecting tools. A denial returns `403 AGENT_FORBIDDEN`.\n\n- **Output.** `maxOutputTokens` caps every step, including overrides in `prepareStep`.\n- **Pricing.** `settle` and `toCredits` receive each completed step's model, provider and usage alongside the turn total.\n- **Missing counts.** Successful turns without input and output counts settle at the quoted hold. Set `unreportedUsage: \"toCredits\"` to supply your own fallback.\n- **Types.** `api.generate` checks registered agent names. Use a plugin factory to infer the caller's fields in inline plugins.\n"
+    filename: 2026-12-29-agent-access-and-step-pricing.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: patch\n---\n\n### Base paths normalize in linear time\n\n`dimahAgent()` removes trailing slashes from `basePath` in a single pass and rejects empty path segments inside the route.\n"
+    filename: 2026-12-29-base-path.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Retry an operation without repeating its charge\n\nChat and jobs have separate replay keys. Each regeneration and verified tool continuation has its own operation ID across retries.\n\n- **Context.** `resolveContext` supplies typed app data to chat callbacks and plugins. Jobs on that instance supply `context` directly.\n- **Refunds.** A first `prepareStep` failure releases the hold if no model or tool execution started.\n- **Partial turns.** A later `prepareStep` failure settles the completed steps with reported usage.\n- **Recovery.** Save the report from `onSettlementFailure` and call `agents.usage.recoverSettlement()` to finish a liable attempt once.\n- **Expiry.** A late charge after cleanup reports `SETTLEMENT_FAILED` and leaves the closed hold unchanged.\n\n#### Breaking changes\n\n- **Regeneration.** Supply an `operationId` or target `messageId` to avoid `OPERATION_ID_REQUIRED`.\n- **Tools.** Verify the new `continue` trigger in `prepareMessages` and return trusted messages with an operation ID to avoid `CONTINUATION_FORBIDDEN`.\n- **Storage.** Upgrade usage schema `1.0.0` to `1.1.0` before serving traffic. Stale databases deny admission.\n- **Tests.** Import `createMemoryLedger` from `@dimah-agent/usage/testing`. Use a database client in production. Custom ledger writes and their types are private.\n- **HTTP.** Handle `405 METHOD_NOT_ALLOWED` with an `Allow` header for unsupported methods on known routes.\n"
+    filename: 2026-12-29-operation-identity-and-recovery.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: patch\n  \"@dimah-agent/usage\":\n    type: patch\n---\n\n### Plugin handlers receive typed inputs\n\n`createAgentEndpoint` infers the validated query and body from the supplied schemas. Invalid inputs return `400 INVALID_BODY`.\n\n- **Agent lookup.** Only registered agent names can start a turn.\n- **Tool choice.** A step cannot force a tool outside the active allow-list.\n- **Types.** A plugin without methods preserves the types of other plugins' methods. SQL apps can import the Prisma adapter without MongoDB types.\n- **Migrations.** `migrate` propagates a failed version check before attempting to create tables.\n"
+    filename: 2026-12-29-plugin-inputs.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Save chat replies and request typed job results\n\nSet `chat.onEnd` to receive the assistant message and stream outcome. Pass an AI SDK `Output` specification to `api.generate` for a typed `result.output`.\n\n- **Visibility.** Set `chat.sendReasoning` and `chat.sendSources` on the agent to control the UI stream.\n- **Execution.** Set `toolCallConcurrency` and `maxRetries` for both chat and jobs.\n- **Stopping.** Supply SDK `stopWhen` conditions to end the loop before `maxSteps`.\n- **Charges.** Reported usage still settles if structured output validation or UI serialization fails.\n\n#### Breaking changes\n\n- **Continuations.** Submit complete tool steps and ensure the verified history matches the connected tools' schemas. Partial or invalid continuations return `CONTINUATION_FORBIDDEN`.\n- **Job history.** Pair tool results and approvals with their requests. Invalid histories return `INVALID_BODY` before admission.\n- **Tool policy.** Return an explicit `tools` array from a configured policy. An invalid list returns `CONFIGURATION_ERROR`.\n"
+    filename: 2026-12-29-sdk-turn-options.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Inspect turn failures and usage history\n\n`onError` reports the phase and attempt ID even after streaming starts. Use the same ID with `agents.usage.getHold()` to inspect the reservation.\n\n- **Generation.** Agents accept `maxOutputTokens` and `timeoutMs`, and jobs accept an `abortSignal`.\n- **Charges.** Interrupted jobs settle completed steps with reported usage.\n- **Pricing.** Each hold records the configured model, provider, optional pricing version and metadata, and reported cache and reasoning counts.\n- **History.** `listHolds()` and `summary()` read retained attempts from server code.\n- **Retention.** `pruneHistory()` removes closed attempts while preserving balances and settled replay keys.\n- **Chat.** Set system messages in agent instructions or `prepareMessages`. Browser system messages return `INVALID_BODY`.\n- **Failures.** Jobs throw `AgentError` with an attempt ID and a retry hint.\n"
+    filename: 2026-12-29-turn-controls-and-history.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### A retry keeps its own credit reservation\n\n`handler` and `api.generate` give each attempt a unique `attemptId`. A late callback from an expired turn cannot spend or release a retry's credits.\n\n- **Admission.** A denial by a later plugin releases earlier reservations before the model starts.\n- **Settlement.** Concurrent workers adjust each budget once, even when cleanup overlaps with settlement.\n- **SQLite.** Drizzle with `better-sqlite3` rolls back the full reservation when any budget is short.\n- **Plugins.** A failing final hook still lets the other plugins finish and the tool connection close.\n- **Pricing.** `toCredits` receives typed token details, including cached input and reasoning tokens from completed steps on abort.\n"
+    filename: 2026-12-29-turn-reservations.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Each reservation keeps its budget limits and settlement history\n\nSchema `1.1.0` records the quoted limits, liability time and reason each hold closed. A missing budget link or an unsafe balance rolls back the full settlement.\n\n- **Reservations.** PostgreSQL and SQLite enforce one open hold per subject, agent, source and message.\n- **Hooks.** The server supplies a unique `attemptId` for each attempt.\n- **Cleanup.** `releaseExpired()` processes expired holds in batches using each hold's stored deadline.\n"
+    filename: 2026-12-29-usage-schema.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Usage holds work on SQLite\n\nThe usage plugin reserves and settles credits on SQLite as well as Postgres. The same conditional increment keeps two overlapping turns from spending the last credit.\n"
+    filename: 2026-12-20-sqlite-usage-holds.md
+    v: 0.0.0
+core:packages:
+  - changelogIds:
+      - 2026-12-20-better-call-router.md
+      - 2026-12-20-chat-request-limits.md
+      - 2026-12-20-named-agent-turns.md
+      - 2026-12-20-plugin-endpoints.md
+      - 2026-12-29-agent-access-and-step-pricing.md
+      - 2026-12-29-base-path.md
+      - 2026-12-29-operation-identity-and-recovery.md
+      - 2026-12-29-plugin-inputs.md
+      - 2026-12-29-sdk-turn-options.md
+      - 2026-12-29-turn-controls-and-history.md
+      - 2026-12-29-turn-reservations.md
+      - 2026-12-29-usage-schema.md
+    id: npm:@dimah-agent/server
+    updated: true
+  - changelogIds:
+      - 2026-12-20-named-agent-turns.md
+      - 2026-12-20-plugin-endpoints.md
+      - 2026-12-20-sqlite-usage-holds.md
+      - 2026-12-29-agent-access-and-step-pricing.md
+      - 2026-12-29-operation-identity-and-recovery.md
+      - 2026-12-29-plugin-inputs.md
+      - 2026-12-29-turn-controls-and-history.md
+      - 2026-12-29-turn-reservations.md
+      - 2026-12-29-usage-schema.md
+    id: npm:@dimah-agent/usage
+    updated: true
+npm:packages:
+  - distTag: latest
+    id: npm:@dimah-agent/server
+  - distTag: latest
+    id: npm:@dimah-agent/usage
