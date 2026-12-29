@@ -1,14 +1,16 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: patch\n  \"@dimah-agent/usage\":\n    type: patch\n---\n\n### Package guides for chat, background jobs, and shared credit limits\n\nThe server README shows how to stream replies with `useChat` and summarize a ticket with `agents.api.generate`. The usage README walks through a monthly credit limit, from the first reservation to the final charge.\n"
-    filename: 2026-12-29-package-guides.md
+  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Filter usage by agent and subject\n\n`agents.usage.summary()` and `agents.usage.listHolds()` accept `agent`, `subjectId`, or both. Pass the same filters to see a member's share of a team budget and the attempts behind that total.\n"
+    filename: 2026-12-30-filter-shared-budgets.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Find the original attempt after a retry\n\n`agents.usage.getOperation()` returns the open or settled attempt ID and status for a subject, agent, trigger and operation ID. After pruning, the lookup still identifies the settled attempt and returns `pruned: true`.\n"
+    filename: 2026-12-30-find-an-operation.md
     v: 0.0.0
 core:packages:
-  - changelogIds:
-      - 2026-12-29-package-guides.md
-    id: npm:@dimah-agent/server
+  - id: npm:@dimah-agent/server
     updated: true
   - changelogIds:
-      - 2026-12-29-package-guides.md
+      - 2026-12-30-filter-shared-budgets.md
+      - 2026-12-30-find-an-operation.md
     id: npm:@dimah-agent/usage
     updated: true
 npm:packages:

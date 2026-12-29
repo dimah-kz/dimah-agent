@@ -1,3 +1,13 @@
+## @dimah-agent/usage@0.2.0
+
+### Filter usage by agent and subject
+
+`agents.usage.summary()` and `agents.usage.listHolds()` accept `agent`, `subjectId`, or both. Pass the same filters to see a member's share of a team budget and the attempts behind that total.
+
+### Find the original attempt after a retry
+
+`agents.usage.getOperation()` returns the open or settled attempt ID and status for a subject, agent, trigger and operation ID. After pruning, the lookup still identifies the settled attempt and returns `pruned: true`.
+
 ## @dimah-agent/usage@0.1.1
 
 ### Package guides for chat, background jobs, and shared credit limits
