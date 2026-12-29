@@ -120,11 +120,11 @@ parameter names from the path. The router keeps percent-encoded values intact.
 | `/files/:id`    | Exactly one segment after `/files` | `params.id`                    |
 | `/files/:path+` | One or more segments               | `params.path`                  |
 | `/files/:id?`   | Zero or one segment                | `params.id` can be undefined   |
-| `/files/*`      | Zero or more segments              | `params["0"]` can be undefined |
+| `/files/*`      | Zero or one segment                | `params["0"]` can be undefined |
 
-The server uses the same [rou3 patterns](https://github.com/h3js/rou3#route-patterns)
-for dispatch and the `Allow` header. In rou3 1, `*` can match multiple
-segments. Use `:id` when you need exactly one. Keep the trailing slash
+The server uses the better-call router for dispatch and for the `Allow`
+header. With better-call 1.4.9, a trailing `*` matches at most one segment.
+Use `:path+` for a nested path such as `dir/report`. Keep the trailing slash
 consistent with the registered path.
 
 The server reserves `POST /:agent` for chat. A plugin POST pattern that can

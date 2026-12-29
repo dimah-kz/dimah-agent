@@ -138,7 +138,77 @@ describe("public HTTP errors", () => {
     expect(endpoint).not.toHaveBeenCalled();
   });
 
-  it("uses the same rou3 match for dispatch, params and Allow", async () => {
+  it("keeps the native bare wildcard and Allow in sync without dispatching a probe to the app", async () => {
+    const resolveSubject = vi.fn(() => ({ id: "arya" }));
+    const validate = vi.fn((value: string) => value);
+    const read = createAgentEndpoint(
+      "/audit/*",
+      {
+        method: "GET",
+        query: z.object({ key: z.string().transform(validate) }),
+      },
+      ({ params }) => {
+        expectTypeOf(params["0"]).toEqualTypeOf<string | undefined>();
+        return { id: params["0"] };
+      },
+    );
+    const agents = dimahAgent({
+      resolveSubject,
+      agents: {},
+      plugins: [{ id: "audit", endpoints: { read } }],
+    });
+    const url = "https://app.test/api/agent/audit";
+    const upload = new Request(url + "/one?key=a", {
+      method: "POST",
+      body: "ignored",
+    });
+    const denied = await agents.handler(upload);
+    expect(denied.status).toBe(405);
+    expect(denied.headers.get("Allow")).toBe("GET");
+    expect(upload.bodyUsed).toBe(false);
+    for (const method of ["GET", "DELETE"]) {
+      const missing = await agents.handler(
+        new Request(url + "/one/extra?key=a", { method }),
+      );
+      expect(missing.status).toBe(404);
+      expect(missing.headers.has("Allow")).toBe(false);
+      expect(await missing.json()).toMatchObject({ code: "ROUTE_NOT_FOUND" });
+    }
+    expect(resolveSubject).not.toHaveBeenCalled();
+    expect(validate).not.toHaveBeenCalled();
+    const found = await agents.handler(new Request(url + "/one?key=a"));
+    expect(await found.json()).toEqual({ id: "one" });
+    expect(resolveSubject).toHaveBeenCalledTimes(1);
+    expect(validate).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves an endpoint's own empty 404 when another method also matches", async () => {
+    const read = createAgentEndpoint(
+      "/notes/item",
+      { method: "GET" },
+      () =>
+        new Response(null, { status: 404, headers: { "x-lookup": "missing" } }),
+    );
+    const save = createAgentEndpoint(
+      "/notes/item",
+      { method: "POST" },
+      () => ({}),
+    );
+    const agents = dimahAgent({
+      resolveSubject: () => ({ id: "user" }),
+      agents: {},
+      plugins: [{ id: "notes", endpoints: { read, save } }],
+    });
+    const result = await agents.handler(
+      new Request("https://app.test/api/agent/notes/item"),
+    );
+    expect(result.status).toBe(404);
+    expect(result.headers.get("x-lookup")).toBe("missing");
+    expect(result.headers.has("Allow")).toBe(false);
+    expect(result.body).toBeNull();
+  });
+
+  it("uses better-call patterns for dispatch, params and Allow", async () => {
     const resolveSubject = vi.fn(() => ({ id: "arya" }));
     const agents = dimahAgent({
       basePath: "/chat",
@@ -149,11 +219,11 @@ describe("public HTTP errors", () => {
           id: "audit",
           endpoints: {
             read: createAgentEndpoint(
-              "/audit/*",
+              "/audit/:path+",
               { method: "GET" },
               ({ params, query }) => {
-                expectTypeOf(params["0"]).toEqualTypeOf<string | undefined>();
-                return { path: params["0"], query };
+                expectTypeOf(params.path).toBeString();
+                return { path: params.path, query };
               },
             ),
             list: createAgentEndpoint("/audit/list", { method: "GET" }, () => ({

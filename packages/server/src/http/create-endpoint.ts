@@ -1,6 +1,7 @@
 import {
   createEndpoint,
   type Endpoint,
+  type InferParam,
   type StandardSchemaV1,
 } from "better-call";
 import type { InferRouteParams } from "rou3";
@@ -25,9 +26,10 @@ type ValidatedContext<
   Path extends string,
   Options extends AgentEndpointOptions,
 > = Omit<PluginEndpointContext, "query" | "body" | "params"> & {
-  params: string extends Path
-    ? Record<string, string | undefined>
-    : InferRouteParams<Path>;
+  // better-auth/better-call#267: 1.4.9 includes modifiers in parameter names.
+  params: Path extends `${string}:${string}${"?" | "+" | "*" | "("}${string}`
+    ? InferRouteParams<Path>
+    : NonNullable<InferParam<Path>>;
   query: Options extends { query: infer Schema extends StandardSchemaV1 }
     ? StandardSchemaV1.InferOutput<Schema>
     : Record<string, unknown>;
@@ -58,25 +60,17 @@ export function createAgentEndpoint<
     throw new Error(`Endpoint path must be a single path: ${path}`);
   }
 
-  const endpointOptions =
-    options.method === "GET"
-      ? {
-          method: "GET" as const,
-          query: options.query,
-          metadata: { agentEndpoint: true },
-        }
-      : {
-          method: "POST" as const,
-          query: options.query,
-          body: options.body,
-          metadata: { agentEndpoint: true },
-        };
+  const endpointOptions = {
+    query: options.query,
+    requireRequest: true as const,
+    metadata: { agentEndpoint: true },
+    ...(options.method === "GET"
+      ? { method: "GET" as const }
+      : { method: "POST" as const, body: options.body }),
+  };
 
   return createEndpoint(path, endpointOptions, async (ctx) => {
-    const request = ctx.request;
-    if (!request) {
-      throw agentError("INTERNAL_ERROR", "The route has no request.");
-    }
+    const { request } = ctx;
     const runtime = ctx.context as AgentEndpointContext;
     const subject = await runtime.resolveSubject({ request });
     if (!subject?.id) {
