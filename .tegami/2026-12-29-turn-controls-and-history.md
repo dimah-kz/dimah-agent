@@ -1,7 +1,7 @@
 ---
 packages:
-  "@dimah-agent/server": major
-  "@dimah-agent/usage": major
+  "@dimah-agent/server": minor
+  "@dimah-agent/usage": minor
 ---
 
 ### Inspect turn failures and usage history
@@ -14,8 +14,6 @@ packages:
 - **History.** `listHolds()` and `summary()` read retained attempts from server code.
 - **Retention.** `pruneHistory()` removes closed attempts while preserving balances and settled replay keys.
 
-#### Breaking changes
-
-- **Chat.** Move system messages into agent instructions or `prepareMessages`. Browser system messages return `INVALID_BODY`.
-- **Failures.** Catch `AgentError` in jobs and inspect `cause` on the server for unexpected failures. Turn errors expose `attemptId` and `retryable`.
-- **Custom ledgers.** Implement the four history methods on `UsageLedger`.
+- **Chat.** Set system messages in agent instructions or `prepareMessages`. Browser system messages return `INVALID_BODY`.
+- **Failures.** Jobs throw `AgentError` with an attempt ID and a retry hint.
+- **Custom ledgers.** `UsageLedger` includes the four history methods.
