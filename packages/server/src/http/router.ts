@@ -1,10 +1,5 @@
-import {
-  APIError,
-  createEndpoint,
-  createRouter,
-  type Endpoint,
-} from "better-call";
-import { addRoute, createRouter as createMatcher, findRoute } from "rou3";
+import { APIError, createEndpoint, type Endpoint } from "better-call";
+import { addRoute, createRouter, findRoute } from "rou3";
 import { reportError, type ErrorHandler } from "../turn/attempt";
 import type { AgentDefinition } from "../turn/begin";
 import { agentError, errorResponse, isAgentError } from "../error";
@@ -58,34 +53,44 @@ export function createAgentRouter<
     },
   );
 
-  // Match plugin patterns with the same router as better-call, without
-  // invoking their handlers or reading a body for a disallowed method.
-  const methods = createMatcher<string>();
+  // Match once per method. better-call's bundled router uses an older
+  // wildcard grammar, so invoke the selected better-call endpoint directly.
+  const routes = createRouter<Endpoint>();
+  addRoute(routes, AGENT_ROUTES.turn.method, turn.path, turn);
   for (const endpoint of Object.values(options.pluginEndpoints)) {
-    if (endpoint.path)
-      addRoute(
-        methods,
-        String(endpoint.options.method),
-        endpoint.path,
-        endpoint.path,
-      );
+    addRoute(routes, String(endpoint.options.method), endpoint.path, endpoint);
   }
-  function methodError(request: Request) {
-    const { pathname } = new URL(request.url);
-    if (!pathname.startsWith(options.basePath + "/")) return;
-    const path = pathname.slice(options.basePath.length);
-    if (path.includes("//")) return;
-    const allowed = ["GET", "POST"].filter((method) => {
-      const match = findRoute(methods, method, path);
-      if (match && match.data.endsWith("/") === path.endsWith("/")) return true;
-      if (method !== "POST" || path.includes("/", 1)) return false;
-      try {
-        return options.agents.has(decodeURIComponent(path.slice(1)));
-      } catch {
-        return false;
-      }
-    });
-    if (!allowed.length || allowed.includes(request.method)) return;
+
+  function match(method: "GET" | "POST", path: string) {
+    const route = findRoute(routes, method, path);
+    if (route && route.data.path.endsWith("/") === path.endsWith("/"))
+      return route;
+  }
+
+  function knownAgent(name?: string) {
+    try {
+      return !!name && options.agents.has(decodeURIComponent(name));
+    } catch {
+      return false;
+    }
+  }
+
+  function resolveRoute(method: string, path: string) {
+    const get = match("GET", path);
+    if (method === "GET" && get) return get;
+
+    const post = match("POST", path);
+    // A direct POST to an unknown agent must still authenticate in runTurn.
+    // Only registered agents belong in Allow or share a path with a plugin GET.
+    if (method === "POST" && post && !get) return post;
+    const canPost =
+      post && (post.data !== turn || knownAgent(post.params?.agent));
+    if (method === "POST" && post && canPost) return post;
+
+    const allowed = [];
+    if (get) allowed.push("GET");
+    if (canPost) allowed.push("POST");
+    if (!allowed.length) return notFound();
     const response = errorResponse(
       agentError(
         "METHOD_NOT_ALLOWED",
@@ -96,47 +101,74 @@ export function createAgentRouter<
     return response;
   }
 
-  const router = createRouter(
-    { turn, ...options.pluginEndpoints },
-    {
-      basePath: options.basePath,
-      allowedMediaTypes: ["application/json"],
-      openapi: { disabled: true },
-      routerContext: {
-        resolveSubject: options.resolveSubject,
-      },
-      onRequest: async (request) => {
-        const denied = methodError(request);
-        if (denied) return denied;
-        if (request.method !== "POST") return request;
-        assertJsonContentType(request);
-        const body = await readCappedBody(request, options.maxRequestBodySize);
-        return new Request(request, { body });
-      },
-      onError(error) {
-        if (!isAgentError(error) || !error.attemptId) {
-          reportError(options.onError, { error, phase: "request" });
-        }
-        if (isAgentError(error)) return errorResponse(error);
-        if (error instanceof APIError && error.statusCode === 400) {
-          return errorResponse(
-            agentError("INVALID_BODY", "The request body or query is invalid."),
-          );
-        }
-        return errorResponse(
-          agentError("INTERNAL_ERROR", "The request failed."),
-        );
-      },
-    },
-  );
-
   return async (request) => {
-    const response = await router.handler(request);
-    if (response.status === 404 && response.body === null) {
-      return errorResponse(
-        agentError("ROUTE_NOT_FOUND", "No route matches this request."),
-      );
+    try {
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith(options.basePath + "/")) return notFound();
+      const path = url.pathname.slice(options.basePath.length);
+      if (path.includes("//")) return notFound();
+      const route = resolveRoute(request.method, path);
+      if (route instanceof Response) return route;
+
+      let body: unknown;
+      if (request.method === "POST") {
+        assertJsonContentType(request);
+        const bytes = await readCappedBody(request, options.maxRequestBodySize);
+        request = new Request(request, { body: bytes });
+        if (!route.data.options.disableBody) {
+          try {
+            body = await request.json();
+          } catch {
+            throw agentError("INVALID_BODY", "The request body is not JSON.");
+          }
+        }
+      }
+      const response: unknown = await route.data({
+        request,
+        path,
+        headers: request.headers,
+        method: request.method,
+        params: { ...route.params },
+        query: readQuery(url.searchParams),
+        body,
+        context: { resolveSubject: options.resolveSubject },
+        asResponse: true,
+      });
+      if (!(response instanceof Response)) {
+        throw agentError(
+          "INTERNAL_ERROR",
+          "The endpoint returned an invalid response.",
+        );
+      }
+      return response;
+    } catch (error) {
+      if (!isAgentError(error) || !error.attemptId) {
+        reportError(options.onError, { error, phase: "request" });
+      }
+      if (isAgentError(error)) return errorResponse(error);
+      if (error instanceof APIError && error.statusCode === 400) {
+        return errorResponse(
+          agentError("INVALID_BODY", "The request body or query is invalid."),
+        );
+      }
+      return errorResponse(agentError("INTERNAL_ERROR", "The request failed."));
     }
-    return response;
   };
+}
+
+function notFound() {
+  return errorResponse(
+    agentError("ROUTE_NOT_FOUND", "No route matches this request."),
+  );
+}
+
+// Preserve repeated query keys for better-call's Standard Schema validation.
+function readQuery(params: URLSearchParams) {
+  const values = new Map<string, string | string[]>();
+  for (const [key, value] of params) {
+    const previous = values.get(key);
+    if (Array.isArray(previous)) previous.push(value);
+    else values.set(key, previous === undefined ? value : [previous, value]);
+  }
+  return Object.fromEntries(values);
 }

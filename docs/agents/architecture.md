@@ -80,7 +80,7 @@ export const POST = agents.handler;
 export const GET = agents.handler;
 ```
 
-- `handler(request) → Response`. better-call routes `POST {basePath}/:agent`. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
+- `handler(request) → Response`. rou3 matches `POST {basePath}/:agent` and dispatches a better-call endpoint. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
 - `agents.routes` lists the routes the handler serves at runtime.
 - `api.generate({ agent, subject, prompt, idempotencyKey })` is the in-process call for a job. It uses the same begin path as `handler`. A job must not fake a `Request` and must not call `streamText` on its own.
 - The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
@@ -218,3 +218,8 @@ Build in this order. Do not start a later row while the row above does not work.
 - Accept `Output` specifications only from jobs. The SDK validates structured results. Keep the existing text result and settle any reported work even if output validation fails.
 - Use SDK UI stream callbacks for opt-in assistant message persistence. Reuse only verified assistant IDs. Keep saved chat data in the app and separate from usage accounting.
 - Preserve missing token counts when a turn stops early. SDK `tokenUsage()` totals normalize missing counts to zero. Retain the shared abort signal so jobs can identify a timeout even when a provider throws a generic cancellation error.
+
+### HTTP route matching for 0.1.0
+
+- Match plugin requests and compute `Allow` with the same rou3 1 table. The router inside better-call 1.4.9 interprets wildcards differently. Call the selected better-call endpoint directly for schema validation, context and responses.
+- Keep `POST /:agent` reserved. Check plugin POST patterns for overlap at setup, including optional and catch-all parameters. Infer plugin path parameters with rou3.

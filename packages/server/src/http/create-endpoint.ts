@@ -3,6 +3,7 @@ import {
   type Endpoint,
   type StandardSchemaV1,
 } from "better-call";
+import type { InferRouteParams } from "rou3";
 import { agentError } from "../error";
 import type { AgentSubject, PluginEndpointContext } from "../plugin/types";
 
@@ -20,10 +21,13 @@ export interface AgentEndpointContext {
   }) => Promise<AgentSubject | null> | AgentSubject | null;
 }
 
-type ValidatedContext<Options extends AgentEndpointOptions> = Omit<
-  PluginEndpointContext,
-  "query" | "body"
-> & {
+type ValidatedContext<
+  Path extends string,
+  Options extends AgentEndpointOptions,
+> = Omit<PluginEndpointContext, "query" | "body" | "params"> & {
+  params: string extends Path
+    ? Record<string, string | undefined>
+    : InferRouteParams<Path>;
   query: Options extends { query: infer Schema extends StandardSchemaV1 }
     ? StandardSchemaV1.InferOutput<Schema>
     : Record<string, unknown>;
@@ -48,7 +52,7 @@ export function createAgentEndpoint<
 >(
   path: Path,
   options: Options,
-  handler: (ctx: ValidatedContext<Options>) => Promise<Result> | Result,
+  handler: (ctx: ValidatedContext<Path, Options>) => Promise<Result> | Result,
 ): Endpoint {
   if (!path.startsWith("/") || path.includes("//") || path.includes("..")) {
     throw new Error(`Endpoint path must be a single path: ${path}`);
@@ -83,7 +87,7 @@ export function createAgentEndpoint<
       subject,
       query: ctx.query,
       body: ctx.body,
-      params: (ctx.params ?? {}) as Record<string, string>,
-    } as ValidatedContext<Options>);
+      params: ctx.params ?? {},
+    } as ValidatedContext<Path, Options>);
   });
 }

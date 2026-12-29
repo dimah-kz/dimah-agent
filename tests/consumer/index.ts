@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { dimahAgent } from "@dimah-agent/server";
+import { createAgentEndpoint, dimahAgent } from "@dimah-agent/server";
 import { usage } from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
 import { Output } from "ai";
@@ -35,6 +35,21 @@ const agents = dimahAgent({
     },
   },
   plugins: ({ agentNames }) => [
+    {
+      id: "files",
+      endpoints: {
+        read: createAgentEndpoint(
+          "/files/:path+",
+          { method: "GET" },
+          ({ params }) => {
+            const path: string = params.path;
+            // @ts-expect-error The route declares only the path parameter.
+            assert.equal(params.typo, undefined);
+            return { path };
+          },
+        ),
+      },
+    },
     usage({
       ledger: createMemoryLedger(),
       quote: ({ context }) => ({
@@ -53,6 +68,13 @@ const agents = dimahAgent({
     }),
   ],
 });
+
+const file = await agents.handler(
+  new Request("https://app.test/api/agent/files/dir/report", {
+    headers: { cookie: "session=test" },
+  }),
+);
+assert.deepEqual(await file.json(), { path: "dir/report" });
 
 type Job = Parameters<typeof agents.api.generate>[0];
 // @ts-expect-error Only names in the agent registry can start jobs.

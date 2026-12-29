@@ -1,4 +1,6 @@
 import type { Endpoint } from "better-call";
+import { routesOverlap } from "rou3";
+import { AGENT_ROUTES } from "../http/routes";
 import { SERVER_ERROR_STATUS } from "../error";
 import type { AgentPlugin, AgentSubject } from "./types";
 
@@ -76,7 +78,10 @@ function collectEndpoints<Subject extends AgentSubject, Context>(
         `Plugin "${plugin.id}" endpoint "${name}" must use createAgentEndpoint.`,
       );
     }
-    if (verb === "POST" && path === namespace) {
+    if (
+      verb === AGENT_ROUTES.turn.method &&
+      routesOverlap(path, AGENT_ROUTES.turn.path)
+    ) {
       throw new Error(
         `Plugin route POST ${path} conflicts with the agent route.`,
       );

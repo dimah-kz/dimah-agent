@@ -100,3 +100,33 @@ Add `account` to `plugins` and export the [GET handler](/docs/handler).
 Use a unique plugin ID of up to 63 lowercase letters, digits, or hyphens,
 starting with a letter. The instance reserves `handler`, `api`, `routes`, and
 `$ERROR_CODES`. Each endpoint path must begin with the plugin's own ID segment.
+
+### Match paths
+
+```ts
+const read = createAgentEndpoint(
+  "/files/:path+",
+  { method: "GET" },
+  ({ params }) => ({ path: params.path }),
+);
+```
+
+With a plugin ID of `files`, a request to `GET /api/agent/files/dir/report`
+gives the handler `params.path === "dir/report"`. TypeScript infers the
+parameter names from the path. The router keeps percent-encoded values intact.
+
+| Pattern         | Matched path below the base path   | Parameter                      |
+| --------------- | ---------------------------------- | ------------------------------ |
+| `/files/:id`    | Exactly one segment after `/files` | `params.id`                    |
+| `/files/:path+` | One or more segments               | `params.path`                  |
+| `/files/:id?`   | Zero or one segment                | `params.id` can be undefined   |
+| `/files/*`      | Zero or more segments              | `params["0"]` can be undefined |
+
+The server uses the same [rou3 patterns](https://github.com/h3js/rou3#route-patterns)
+for dispatch and the `Allow` header. In rou3 1, `*` can match multiple
+segments. Use `:id` when you need exactly one. Keep the trailing slash
+consistent with the registered path.
+
+The server reserves `POST /:agent` for chat. A plugin POST pattern that can
+also match its namespace root fails at setup. Use `/files/:path+` to require
+a path after `/files`.

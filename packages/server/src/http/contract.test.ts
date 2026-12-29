@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { z } from "zod";
 import { dimahAgent } from "../dimah-agent";
 import {
   AgentError,
@@ -136,6 +137,135 @@ describe("public HTTP errors", () => {
     expect(resolveSubject).not.toHaveBeenCalled();
     expect(endpoint).not.toHaveBeenCalled();
   });
+
+  it("uses the same rou3 match for dispatch, params and Allow", async () => {
+    const resolveSubject = vi.fn(() => ({ id: "arya" }));
+    const agents = dimahAgent({
+      basePath: "/chat",
+      resolveSubject,
+      agents: { support: { model: "test/model" } },
+      plugins: [
+        {
+          id: "audit",
+          endpoints: {
+            read: createAgentEndpoint(
+              "/audit/*",
+              { method: "GET" },
+              ({ params, query }) => {
+                expectTypeOf(params["0"]).toEqualTypeOf<string | undefined>();
+                return { path: params["0"], query };
+              },
+            ),
+            list: createAgentEndpoint("/audit/list", { method: "GET" }, () => ({
+              list: true,
+            })),
+            save: createAgentEndpoint(
+              "/audit/:path+",
+              {
+                method: "POST",
+                query: z.object({ tag: z.array(z.string()) }),
+                body: z.object({ value: z.string().trim() }),
+              },
+              ({ params, query, body, subject }) => {
+                expectTypeOf(params.path).toBeString();
+                return {
+                  path: params.path,
+                  tags: query.tag,
+                  value: body.value,
+                  owner: subject.id,
+                };
+              },
+            ),
+          },
+        },
+      ],
+    });
+    const send = (path: string, method = "GET", body?: string) =>
+      agents.handler(
+        new Request("https://app.test/chat" + path, {
+          method,
+          body,
+          headers:
+            body === undefined
+              ? undefined
+              : { "content-type": "application/json" },
+        }),
+      );
+    const denied = await send("/audit/one/extra", "DELETE");
+    expect(denied.status).toBe(405);
+    expect(denied.headers.get("Allow")).toBe("GET, POST");
+    expect((await send("/audit/one/extra/")).status).toBe(404);
+    expect((await send("/audit//extra")).status).toBe(404);
+    expect(resolveSubject).not.toHaveBeenCalled();
+    await expect(
+      (await send("/audit/one/extra?k=1&k=2")).json(),
+    ).resolves.toEqual({
+      path: "one/extra",
+      query: { k: ["1", "2"] },
+    });
+    await expect((await send("/audit/list")).json()).resolves.toEqual({
+      list: true,
+    });
+    const saved = await send(
+      "/audit/one/extra?tag=a&tag=b",
+      "POST",
+      '{"value":" ok "}',
+    );
+    await expect(saved.json()).resolves.toEqual({
+      path: "one/extra",
+      tags: ["a", "b"],
+      value: "ok",
+      owner: "arya",
+    });
+    expect(resolveSubject).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([true, false])(
+    "advertises only a registered agent alongside an optional GET (registered: %s)",
+    async (registered) => {
+      const read = createAgentEndpoint(
+        "/notes/:id?",
+        { method: "GET" },
+        ({ params }) => {
+          expectTypeOf(params.id).toEqualTypeOf<string | undefined>();
+          return { id: params.id };
+        },
+      );
+      const agents = dimahAgent({
+        resolveSubject: () => ({ id: "user" }),
+        agents: { [registered ? "notes" : "support"]: { model: "test/model" } },
+        plugins: [{ id: "notes", endpoints: { read } }],
+      });
+      const send = (method: string, path = "notes") =>
+        agents.handler(
+          new Request("https://app.test/api/agent/" + path, { method }),
+        );
+      const denied = await send("DELETE");
+      expect(denied.status).toBe(405);
+      expect(denied.headers.get("Allow")).toBe(
+        registered ? "GET, POST" : "GET",
+      );
+      expect((await send("POST")).status).toBe(registered ? 415 : 405);
+      await expect((await send("GET")).json()).resolves.toEqual({});
+      await expect((await send("GET", "notes/a%2Fb")).json()).resolves.toEqual({
+        id: "a%2Fb",
+      });
+    },
+  );
+
+  it.each(["/notes/:id?", "/notes/**", "/notes/:rest*"])(
+    "rejects a plugin POST that could also match the turn route through %s",
+    (path) => {
+      const save = createAgentEndpoint(path, { method: "POST" }, () => ({}));
+      expect(() =>
+        dimahAgent({
+          resolveSubject: () => null,
+          agents: {},
+          plugins: [{ id: "notes", endpoints: { save } }],
+        }),
+      ).toThrow(/conflicts/);
+    },
+  );
 
   it("validates the last user ID, regeneration key and trusted continuations before admission", async () => {
     const admit = vi.fn();
