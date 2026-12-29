@@ -1,3 +1,9 @@
+## @dimah-agent/server@0.1.1
+
+### Package guides for chat, background jobs, and shared credit limits
+
+The server README shows how to stream replies with `useChat` and summarize a ticket with `agents.api.generate`. The usage README walks through a monthly credit limit, from the first reservation to the final charge.
+
 ## @dimah-agent/server@0.1.0
 
 ### The handler routes turns through better-call
