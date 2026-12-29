@@ -20,6 +20,7 @@ env:
 
 jobs:
   check:
+    # Branch protection and the Vercel production check both match this job by name.
     name: Check
     runs-on: ubuntu-latest
     timeout-minutes: 15
