@@ -29,7 +29,9 @@ keeps the full reservation.
 The ledger records `created_at`, `liable_at` and `closed_at` in UTC. The
 `close_reason` is `usage` for a provider report, `release` for a turn stopped
 before generation, or `expired` for cleanup. A missing token count stays
-`NULL`. A reported zero stays zero.
+`NULL`. A reported zero stays zero. A successful turn with neither input
+nor output counts settles immediately at the hold by default. See
+[missing token counts](/docs/usage/quote) to set your own fallback.
 
 ## Retry or regenerate
 

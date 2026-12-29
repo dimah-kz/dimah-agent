@@ -20,14 +20,40 @@ export const agents = dimahAgent({
     },
     summary: {
       model,
+      authorize: ({ trigger }) => trigger === "generate",
       instructions: "Summarize the conversation in three sentences.",
     },
   },
 });
 ```
 
-The same model serves both agents. Only `support` can search the repository.
-The client selects the agent by URL, for example `/api/agent/summary`.
+The same model serves both agents. A browser can chat at `/api/agent/support`.
+Only [background jobs](/docs/generate) can call `summary`.
+
+## Agent access
+
+```ts
+const agents = dimahAgent({
+  resolveSubject,
+  agents: {
+    analyst: {
+      model,
+      authorize: async ({ subject }) => (await planFor(subject.id)) === "pro",
+    },
+  },
+});
+```
+
+Supply your app's `planFor` lookup. The server calls `authorize` once per
+attempt after validating the caller and input, before `prepareMessages`,
+plugin admission, credit reservation, or tool setup. Return `true` to proceed.
+A denial returns `403 AGENT_FORBIDDEN` in chat and throws the same code in
+`api.generate`. A failed lookup stops the turn and reports the `authorize`
+phase to [onError](/docs/errors).
+
+The callback receives `subject`, `agent`, `trigger`, and the HTTP `request`
+when present. Chat triggers are `submit-message` and `regenerate-message`.
+Only a server job has the `generate` trigger.
 
 ## Instance options
 
@@ -38,7 +64,7 @@ Create one `dimahAgent(options)` instance on the server.
 | `resolveSubject`     | Required       | Read the HTTP request and return the caller or `null`.                 |
 | `agents`             | Required       | Map names to agent definitions.                                        |
 | `onError`            | Unset          | Report [turn failures](/docs/errors), including background settlement. |
-| `plugins`            | `[]`           | Install [plugins](/docs/plugins) in execution order.                   |
+| `plugins`            | `[]`           | An ordered [plugin list or factory](/docs/plugins).                    |
 | `basePath`           | `"/api/agent"` | Mount all HTTP routes under this path.                                 |
 | `maxRequestBodySize` | `1048576`      | Limit the body size in bytes.                                          |
 
@@ -47,9 +73,10 @@ Create one `dimahAgent(options)` instance on the server.
 | Option            | Default  | Purpose                                                           |
 | ----------------- | -------- | ----------------------------------------------------------------- |
 | `model`           | Required | An AI SDK `LanguageModel`.                                        |
+| `authorize`       | Allow    | Decide whether this caller may start this agent.                  |
 | `instructions`    | Unset    | System instructions for the model.                                |
 | `maxSteps`        | `8`      | Maximum number of model steps in a turn.                          |
-| `maxOutputTokens` | Unset    | Maximum output tokens per model step.                             |
+| `maxOutputTokens` | Unset    | Ceiling per step. `prepareStep` can lower it.                     |
 | `timeoutMs`       | Unset    | Deadline in milliseconds for the whole model and tool loop.       |
 | `prepareMessages` | Unset    | Replace validated [chat history](/docs/handler) before admission. |
 | `connect`         | Unset    | Load [tools](/docs/tools) and an optional cleanup function.       |
@@ -67,5 +94,6 @@ connection setup and settlement run outside this deadline.
 caller a stable `id`. Include fields such as `orgId` when a policy needs
 them. A [background job](/docs/generate) supplies the same shape directly.
 
-Returning `{ tools: [] }` from `policy` still allows a text response. To
-deny the entire turn, reject it in an [admission hook](/docs/plugins).
+Returning `{ tools: [] }` from `policy` still allows a text response.
+Use `authorize` for agent access and [admission hooks](/docs/plugins) for
+checks shared across agents.

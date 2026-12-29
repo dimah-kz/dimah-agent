@@ -40,7 +40,9 @@ pnpm lint
 pnpm test
 ```
 
-`pnpm check-packages` builds both libraries, checks the manifests and file lists from `pnpm pack --dry-run`, and loads each JavaScript entry point. It also checks that the usage plugin requires the matching server version and compares the example's Drizzle schema with the output of the built CLI.
+`pnpm check-packages` builds both libraries, checks the manifests and file lists from `pnpm pack`, and loads each JavaScript entry point. It verifies the matching server peer version and compares the example's Drizzle schema with the built CLI output.
+
+The same check installs both tarballs outside the workspace in a temporary project. It type-checks [the consumer](../../tests/consumer/index.ts) with strict NodeNext settings and runs a mock job through the usage plugin. The install may need registry access to resolve dependencies. The job needs no provider key.
 
 For schema changes, run `pnpm --filter @dimah-agent/example-with-nextjs db:generate` and format the generated file. Check the version and table names in the database setup guide. Verify overlapping reservations and duplicate settlement with independent PostgreSQL connections as well as the local test databases.
 

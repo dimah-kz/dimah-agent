@@ -2,7 +2,7 @@ import { dimahAgent } from "@dimah-agent/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { USAGE_SCHEMA_VERSION } from "../fuma-db";
 import { createFumaLedger } from "../store/fuma-ledger";
-import { model, request } from "../test/chat";
+import { model, request, unreportedModel } from "../test/chat";
 import { testDatabases } from "../test/databases";
 import { usage } from "./usage";
 
@@ -12,6 +12,41 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
   afterEach(async () => {
     await close?.();
     close = undefined;
+  });
+
+  it("settles an unreported success at the hold and preserves null counts", async () => {
+    const database = await databaseFactory.create();
+    close = database.close;
+    const agents = dimahAgent({
+      resolveSubject: () => ({ id: "arya" }),
+      agents: { support: { model: unreportedModel() } },
+      plugins: [
+        usage({
+          client: database.client,
+          quote: () => ({ hold: 60, budgets: [{ id: "team", limit: 100 }] }),
+          toCredits: () => 0,
+          canReadBudget: () => false,
+        }),
+      ],
+    });
+    const result = await agents.api.generate({
+      agent: "support",
+      subject: { id: "arya" },
+      prompt: "hello",
+      idempotencyKey: "unknown",
+    });
+    expect(await agents.usage.getHold({ id: result.attemptId })).toMatchObject({
+      status: "settled",
+      closeReason: "usage",
+      settledCredits: 60,
+      inputTokens: null,
+      outputTokens: null,
+    });
+    expect(await agents.usage.summary({ budgetId: "team" })).toMatchObject({
+      unreported: 1,
+      reservedCredits: 0,
+      settledCredits: 60,
+    });
   });
 
   it("settles a finished stream through the FumaDB client", async () => {

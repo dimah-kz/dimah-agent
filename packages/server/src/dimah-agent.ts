@@ -10,12 +10,14 @@ import type { AgentDefinition, GenerateOutcome } from "./turn/begin";
 export interface DimahAgentOptions<
   Subject extends AgentSubject,
   Plugins extends readonly AgentPlugin<Subject>[],
+  Name extends string = string,
 > {
   resolveSubject: (ctx: {
     request: Request;
   }) => Promise<Subject | null> | Subject | null;
-  agents: Record<string, AgentDefinition<Subject>>;
-  plugins?: Plugins;
+  agents: Record<Name, AgentDefinition<Subject>>;
+  /** The factory runs once, with the subject type inferred from resolveSubject. */
+  plugins?: Plugins | ((config: { agentNames: readonly Name[] }) => Plugins);
   /** Server-side only. Reporting failures cannot block a turn. */
   onError?: ErrorHandler<Subject>;
   /** Chat body cap in bytes. Defaults to 1 MiB. */
@@ -27,10 +29,11 @@ export interface DimahAgentOptions<
 export type DimahAgent<
   Subject extends AgentSubject,
   Plugins extends readonly AgentPlugin<Subject>[],
+  Name extends string = string,
 > = {
   handler: (request: Request) => Promise<Response>;
   api: {
-    generate: (input: GenerateInput<Subject>) => Promise<GenerateOutcome>;
+    generate: (input: GenerateInput<Subject, Name>) => Promise<GenerateOutcome>;
   };
   $ERROR_CODES: Record<string, number>;
   /** Routes the handler serves, including `basePath`. */
@@ -41,12 +44,30 @@ export type { GenerateInput };
 
 export function dimahAgent<
   Subject extends AgentSubject,
-  const Plugins extends readonly AgentPlugin<Subject>[] = [],
->(options: DimahAgentOptions<Subject, Plugins>): DimahAgent<Subject, Plugins> {
-  const plugins = [...(options.plugins ?? [])];
+  const Plugins extends readonly AgentPlugin<Subject>[] =
+    readonly AgentPlugin<Subject>[],
+  Name extends string = string,
+>(
+  options: DimahAgentOptions<Subject, Plugins, Name>,
+): DimahAgent<Subject, Plugins, Name> {
+  const definitions: Record<string, AgentDefinition<Subject>> = options.agents;
+  const agents = new Map(Object.entries(definitions));
+  const configured =
+    typeof options.plugins === "function"
+      ? options.plugins({ agentNames: [...agents.keys()] as Name[] })
+      : (options.plugins ?? []);
+  if (!Array.isArray(configured)) {
+    throw new TypeError("Expected an array of agent plugins.");
+  }
+  const plugins: AgentPlugin<Subject>[] = [...configured];
   const applied = applyPlugins(plugins);
-  const agents = new Map(Object.entries(options.agents));
   for (const [name, agent] of agents) {
+    if (
+      agent.authorize !== undefined &&
+      typeof agent.authorize !== "function"
+    ) {
+      throw new TypeError(`authorize for "${name}" must be a function.`);
+    }
     for (const key of ["maxSteps", "maxOutputTokens", "timeoutMs"] as const) {
       const value = agent[key];
       if (
@@ -84,7 +105,7 @@ export function dimahAgent<
     },
     $ERROR_CODES: applied.errorCodes,
     ...applied.apis,
-  } as DimahAgent<Subject, Plugins>;
+  } as DimahAgent<Subject, Plugins, Name>;
 }
 
 function normalizeBasePath(basePath: string): string {

@@ -173,6 +173,7 @@ describe("dimahAgent handler", () => {
       });
       await expect(
         agents.api.generate({
+          // @ts-expect-error Exercise the runtime check for untyped callers.
           agent,
           subject: { id: "arya" },
           prompt: "hi",
@@ -372,6 +373,14 @@ describe("dimahAgent handler", () => {
     expect(call).toBe(2);
     expect(settle).toHaveBeenCalledTimes(1);
     expect(settle.mock.calls[0]?.[0]).toMatchObject({
+      steps: [
+        {
+          stepNumber: 0,
+          modelId: model.modelId,
+          provider: model.provider,
+          usage: { inputTokens: 4, outputTokens: 2 },
+        },
+      ],
       usage: {
         inputTokens: 4,
         outputTokens: 2,
@@ -558,11 +567,130 @@ describe("dimahAgent api.generate", () => {
 describe("turn controls and reporting", () => {
   const subject = { id: "arya" };
   const job = {
-    agent: "support",
+    agent: "support" as const,
     subject,
     prompt: "hello",
     idempotencyKey: "job",
   };
+
+  it("checks agent access before history, plugins or tools on both paths", async () => {
+    const model = textModel("unused");
+    const admit = vi.fn();
+    const connect = vi.fn(() => ({ tools: {} }));
+    const prepareMessages = vi.fn(() => []);
+    const onError = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: async () => ({ ...subject, plan: "free" }),
+      agents: {
+        support: {
+          model,
+          authorize: async ({ subject, agent, request, trigger }) => {
+            expect(agent).toBe("support");
+            expect(request !== undefined).toBe(trigger !== "generate");
+            return subject.plan === "pro";
+          },
+          prepareMessages,
+          connect,
+        },
+      },
+      plugins: [{ id: "observer", hooks: { admit } }],
+      onError,
+    });
+    const denied = await agents.handler(chatRequest());
+    expect(denied.status).toBe(403);
+    const error = {
+      code: "AGENT_FORBIDDEN",
+      retryable: false,
+      attemptId: expect.any(String),
+    };
+    expect(await denied.json()).toMatchObject(error);
+    await expect(
+      agents.api.generate({ ...job, subject: { ...subject, plan: "free" } }),
+    ).rejects.toMatchObject({ ...error, status: 403 });
+    expect(agents.$ERROR_CODES.AGENT_FORBIDDEN).toBe(403);
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: "authorize" }),
+    );
+    expect(prepareMessages).not.toHaveBeenCalled();
+    expect(admit).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it("supports job-only agents and infers the registered names", async () => {
+    const model = textModel("ok");
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: { model, authorize: ({ trigger }) => trigger === "generate" },
+        search: { model },
+      },
+    });
+    type Input = Parameters<typeof agents.api.generate>[0];
+    expectTypeOf<Input["agent"]>().toEqualTypeOf<"support" | "search">();
+    expect((await agents.handler(chatRequest())).status).toBe(403);
+    expect((await agents.api.generate(job)).text).toBe("ok");
+  });
+
+  it("rejects malformed agent checks and plugin factories at startup", () => {
+    const model = textModel("unused");
+    const resolveSubject = () => subject;
+    expect(() =>
+      dimahAgent({
+        resolveSubject,
+        // @ts-expect-error Simulate invalid JavaScript configuration.
+        agents: { support: { model, authorize: false } },
+      }),
+    ).toThrow(/authorize/);
+    expect(() =>
+      dimahAgent({
+        resolveSubject,
+        agents: { support: { model } },
+        // @ts-expect-error A missing return must not silently disable admission.
+        plugins: () => undefined,
+      }),
+    ).toThrow(/plugins/);
+  });
+
+  it("requires a literal true authorization decision", async () => {
+    const model = textModel("unused");
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      // @ts-expect-error A truthy string is not an authorization decision.
+      agents: { support: { model, authorize: () => "false" } },
+    });
+    expect((await agents.handler(chatRequest())).status).toBe(403);
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it("reports failed authorization privately and stops the turn", async () => {
+    const model = textModel("unused");
+    const failure = new Error("private plan lookup");
+    const onError = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: {
+          model,
+          authorize: () => {
+            throw failure;
+          },
+        },
+      },
+      onError,
+    });
+    const response = await agents.handler(chatRequest());
+    expect(response.status).toBe(500);
+    const body = await response.text();
+    expect(body).toContain("CONFIGURATION_ERROR");
+    expect(body).not.toContain(failure.message);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ phase: "authorize", error: failure }),
+    );
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
 
   it("reports all background failures with the same ID without leaking them into chat", async () => {
     const onError = vi.fn(async () => {
@@ -922,6 +1050,13 @@ describe("turn controls and reporting", () => {
     ).rejects.toMatchObject({ code: "TURN_ABORTED" });
     expect(settle).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
+        steps: [
+          expect.objectContaining({
+            stepNumber: 0,
+            modelId: model.modelId,
+            provider: model.provider,
+          }),
+        ],
         usage: expect.objectContaining({ inputTokens: 4, outputTokens: 2 }),
       }),
     );

@@ -34,6 +34,13 @@ lookup with your app's auth. The server requires a caller and a known agent.
 To enable [tools](https://agent.dimah.dev/docs/tools), provide both
 `connect` and `policy`.
 
+Use [`authorize`](https://agent.dimah.dev/docs/agents) on an agent to
+check access before history preparation, plugin admission and tool setup.
+For example, `authorize: ({ trigger }) => trigger === "generate"` allows
+only jobs. A denial returns `403 AGENT_FORBIDDEN`.
+The agent's `maxOutputTokens` caps each step, even when `prepareStep`
+changes the model or requests a larger output.
+
 ## Stream a reply
 
 ```ts
@@ -58,6 +65,10 @@ const { attemptId, text, usage } = await agents.api.generate({
   abortSignal: AbortSignal.timeout(20000),
 });
 ```
+
+TypeScript infers job names from the agent keys and the job subject from
+`resolveSubject`. The [plugin factory](https://agent.dimah.dev/docs/plugins)
+also infers the subject for inline usage callbacks.
 
 The server rejects browser system messages. Use
 [`prepareMessages`](https://agent.dimah.dev/docs/handler) for trusted chat history.

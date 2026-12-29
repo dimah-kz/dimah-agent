@@ -43,12 +43,14 @@ type PricingContext<Subject extends AgentSubject> = Pick<
 export type UsageOptions<Subject extends AgentSubject = AgentSubject> =
   UsageStore & {
     toCredits: (
-      input: PricingContext<Subject> & {
-        pricingVersion?: string;
-        usage: SettleContext<Subject>["usage"];
-      },
+      input: PricingContext<Subject> &
+        Pick<SettleContext<Subject>, "usage" | "steps"> & {
+          pricingVersion?: string;
+        },
     ) => number | Promise<number>;
     quote: (input: PricingContext<Subject>) => UsageQuote | Promise<UsageQuote>;
+    /** Successful turn with neither input nor output tokens reported. Defaults to "hold". */
+    unreportedUsage?: "hold" | "toCredits";
     pendingTtlMs?: number;
     liableTtlMs?: number;
     /**
@@ -80,6 +82,10 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
 ): UsagePlugin<Subject> {
   const pendingTtlMs = options.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS;
   const liableTtlMs = options.liableTtlMs ?? DEFAULT_LIABLE_TTL_MS;
+  const unreported = options.unreportedUsage ?? "hold";
+  if (unreported !== "hold" && unreported !== "toCredits") {
+    throw new RangeError('unreportedUsage must be "hold" or "toCredits".');
+  }
   for (const [name, ttl] of Object.entries({ pendingTtlMs, liableTtlMs })) {
     if (
       !Number.isSafeInteger(ttl) ||
@@ -98,7 +104,10 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
 
   // Bind the rate card chosen at admission to this attempt, including
   // overlapping jobs using different prices for the same subject.
-  const pricing = new Map<string, string>();
+  const pricing = new Map<
+    string,
+    Pick<UsageQuote, "hold" | "pricingVersion">
+  >();
 
   const api: UsageApi = {
     getHold: (input) => ledger.getHold(input),
@@ -140,15 +149,22 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
           now: new Date(),
           pendingTtlMs,
         });
-        if (quote.pricingVersion)
-          pricing.set(ctx.attemptId, quote.pricingVersion);
+        pricing.set(ctx.attemptId, {
+          hold: quote.hold,
+          pricingVersion: quote.pricingVersion,
+        });
       },
       async beforeProvider(ctx) {
         await ledger.markLiable(reservation(ctx), liableTtlMs);
       },
       async settle(ctx) {
-        const pricingVersion = pricing.get(ctx.attemptId);
+        const quote = pricing.get(ctx.attemptId);
         pricing.delete(ctx.attemptId);
+        if (!quote)
+          throw usageError(
+            "STORE_UNAVAILABLE",
+            "The turn quote is unavailable.",
+          );
         const tokens = {
           inputTokens: ctx.usage.inputTokens,
           outputTokens: ctx.usage.outputTokens,
@@ -160,14 +176,20 @@ export function usage<Subject extends AgentSubject = AgentSubject>(
           const value = tokens[field];
           if (value !== undefined) assertCredits(value, field);
         }
-        const credits = assertCredits(
-          await options.toCredits({
-            ...pricingContext(ctx),
-            pricingVersion,
-            usage: ctx.usage,
-          }),
-          "toCredits",
-        );
+        const missing =
+          tokens.inputTokens === undefined && tokens.outputTokens === undefined;
+        const credits =
+          missing && unreported === "hold"
+            ? quote.hold
+            : assertCredits(
+                await options.toCredits({
+                  ...pricingContext(ctx),
+                  pricingVersion: quote.pricingVersion,
+                  usage: ctx.usage,
+                  steps: ctx.steps,
+                }),
+                "toCredits",
+              );
         await ledger.settle({
           ...reservation(ctx),
           credits,

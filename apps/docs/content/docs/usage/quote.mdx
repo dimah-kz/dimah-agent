@@ -46,8 +46,8 @@ personal details out of metadata.
 
 Both callbacks receive `subject`, `agent`, `userMessageId`, `trigger`,
 `attemptId`, `modelId` and `provider`. A string model has no explicit
-provider. The ledger records the model configured at admission. If your
-`prepareStep` changes models, account for that in your pricing policy.
+provider. The ledger records the model configured at admission. Use `steps`
+at settlement to price changes made by `prepareStep`.
 
 ## Calculate the charge
 
@@ -64,3 +64,47 @@ Return a nonnegative safe integer. Invalid amounts raise `QUOTE_INVALID`.
 Choose credit units so each budget's total stays within
 `Number.MAX_SAFE_INTEGER`. If a settlement would exceed that range, the
 ledger rolls back all its changes and leaves the hold liable.
+
+## Price different models in one turn
+
+```ts
+const priceSteps: UsageOptions["toCredits"] = ({ steps, pricingVersion }) =>
+  steps.reduce((total, { provider, modelId, usage }) => {
+    const rate = lookupRate(pricingVersion, provider, modelId);
+    return (
+      total +
+      (usage.inputTokens ?? 0) * rate.input +
+      (usage.outputTokens ?? 0) * rate.output
+    );
+  }, 0);
+```
+
+Pass `toCredits: priceSteps` and supply your own `lookupRate` in integer
+credits per token. The plugin calls `toCredits` once for all reported steps.
+Use either the aggregate usage or the step breakdown to avoid double counting.
+
+Each entry in `steps` is a `StepUsage` from `@dimah-agent/server`.
+
+| Field                 | Value                                                                    |
+| --------------------- | ------------------------------------------------------------------------ |
+| `stepNumber`          | Zero-based index in generation order.                                    |
+| `provider`, `modelId` | The provider and model the AI SDK used for that step.                    |
+| `usage`               | The step's token counts, including reported cache and reasoning details. |
+
+After an interruption, only completed steps contribute to settlement.
+Step details are available to the callback. History stores the aggregate
+counts and the configured model. A turn still has one hold and one charge.
+
+## Missing token counts
+
+| Successful turn                                        | Charge                                                      |
+| ------------------------------------------------------ | ----------------------------------------------------------- |
+| At least one input or output count, including zero     | `toCredits` receives the reported totals and steps.         |
+| Both counts missing, default `unreportedUsage: "hold"` | Settle immediately at the quoted hold and skip `toCredits`. |
+| Both counts missing, `unreportedUsage: "toCredits"`    | Let `toCredits` choose a fallback charge.                   |
+
+Set `unreportedUsage` on `usage()`. For a partial report, check individual
+fields in `steps` if missing counts affect your price. Missing totals stay
+null in history and `summary().unreported` counts settlements missing both.
+An [interrupted turn](/docs/usage/holds) with no reported input or output
+counts stays liable until cleanup, under either setting.

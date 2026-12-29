@@ -22,6 +22,7 @@ export type {
   AgentPlugin,
   AgentSubject,
   SettleContext,
+  StepUsage,
   TurnContext,
   TurnTrigger,
 } from "./plugin/types";

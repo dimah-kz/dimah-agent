@@ -18,6 +18,7 @@ export const WHEN = {
   SUBJECT_REQUIRED:
     "The caller has no session or the subject ID is missing or invalid.",
   AGENT_UNKNOWN: "The agent name is unregistered or invalid.",
+  AGENT_FORBIDDEN: "The agent's `authorize` callback denied this turn.",
   ROUTE_NOT_FOUND: "No route matches the request path.",
   MESSAGE_ID_REQUIRED:
     "The user message ID or job `idempotencyKey` is missing or invalid.",
@@ -30,7 +31,7 @@ export const WHEN = {
   TURN_TIMEOUT: "The deadline for a turn elapsed.",
   TURN_ABORTED: "The caller cancelled the turn.",
   CONFIGURATION_ERROR:
-    "The model settings, prepared messages, or tool policy are invalid.",
+    "Check the model settings, authorization callback, prepared messages, and tool policy.",
   SETTLEMENT_FAILED: "A settlement hook failed after generation.",
   INTERNAL_ERROR: "An unexpected error occurred while processing the request.",
   QUOTA_EXCEEDED: "A budget cannot cover the full hold.",

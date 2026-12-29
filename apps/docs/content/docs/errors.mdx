@@ -48,6 +48,7 @@ public text in an explicit `AgentError` message.
 | Phase                                                             | Operation                                             |
 | ----------------------------------------------------------------- | ----------------------------------------------------- |
 | `request`, `resolveSubject`                                       | Parse input or identify the caller.                   |
+| `authorize`                                                       | Check access to the named agent.                      |
 | `prepareMessages`, `admit`, `connect`, `policy`, `beforeProvider` | Prepare the turn and run admission checks.            |
 | `provider`                                                        | Run the AI SDK, including streaming and cancellation. |
 | `settle`, `release`, `abandon`, `close`                           | Finish plugin hooks and close tools.                  |

@@ -53,6 +53,16 @@ Pass your Drizzle instance, session lookup, and model. This example starts a
 new budget each UTC month. If any budget cannot cover the full hold, the
 server rejects the turn before calling the provider.
 
+For [multi-model pricing](https://agent.dimah.dev/docs/usage/quote),
+`toCredits` receives ordered `steps` with the provider, model ID and usage
+of each completed step. The top-level `usage` remains the turn total.
+
+When a successful turn reports neither input nor output tokens, the
+plugin settles at the quoted hold by default. Set
+`unreportedUsage: "toCredits"` to price that case yourself. An explicit
+zero counts as a report. An interrupted turn with no counts stays liable
+until cleanup.
+
 Use stable, nonblank IDs of at most 255 UTF-16 code units, including any
 tenant and period prefixes. Pass exactly one store to `usage()`. Use
 `client` for a database or `ledger: createMemoryLedger()` for tests.

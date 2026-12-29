@@ -13,20 +13,22 @@ icon: Waypoints
 
 ## Before the model runs
 
-1. The server checks the caller, agent name, and turn ID. For HTTP it validates messages and runs any [history preparation](/docs/handler).
-2. Plugins run `admit` in order. With [usage](/docs/usage), every budget must cover its reservation.
-3. `connect` loads tools for the caller. The server keeps only the names returned by [`policy`](/docs/tools).
-4. Plugins run `beforeProvider`. The usage plugin marks the reservation as `liable`.
+1. The server checks the caller, agent name, turn ID and input.
+2. The agent's [`authorize`](/docs/agents) checks access. Chat can then run [history preparation](/docs/handler).
+3. Plugins run `admit` in order. With [usage](/docs/usage), every budget must cover its reservation.
+4. `connect` loads tools for the caller. The server keeps only the names returned by [`policy`](/docs/tools).
+5. Plugins run `beforeProvider`. The usage plugin marks the reservation as `liable`.
 
 ## During generation
 
 The AI SDK runs the tool loop. Before each step the server limits `activeTools` to
-the original allow-list, even if `prepareStep` requests more tools. The default
+the original allow-list and caps the requested output at the agent's
+`maxOutputTokens`, including when `prepareStep` switches models. The default
 limit is eight steps.
 
 ## When the turn ends
 
-The server passes total token usage to `settle` and closes the tool connection.
+The server passes total usage and [per-step usage](/docs/usage/quote) to `settle` and closes the tool connection.
 A chat receives a UI message stream. A job receives `{ attemptId, text, usage }`.
 
 If tool setup fails, the usage plugin releases the pending reservation.

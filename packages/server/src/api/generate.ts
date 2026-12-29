@@ -8,8 +8,11 @@ import { Attempt, type ErrorHandler } from "../turn/attempt";
 import { agentError } from "../error";
 import type { AgentPlugin, AgentSubject } from "../plugin/types";
 
-export interface GenerateInput<Subject extends AgentSubject> {
-  agent: string;
+export interface GenerateInput<
+  Subject extends AgentSubject,
+  Name extends string = string,
+> {
+  agent: Name;
   subject: Subject;
   prompt: string | ModelMessage[];
   /** Same role as the user message id. A retry with this key does not spend twice. */

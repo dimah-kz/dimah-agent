@@ -25,7 +25,14 @@ export async function summarize(job: {
 ```
 
 The job supplies a trusted subject directly. The server skips `resolveSubject`
-and applies the same [turn checks](/docs/turn) as a chat request.
+and applies the same [turn checks](/docs/turn) as a chat request, including
+`authorize` with `trigger: "generate"`.
+
+TypeScript infers the allowed names from the keys in `agents`. Keep those
+keys literal for autocomplete. A registry typed as `Record<string, ...>`
+accepts any string at compile time. The server checks every name at runtime.
+Use `Parameters<typeof agents.api.generate>[0]` for the job input type,
+including the fields returned by `resolveSubject`.
 
 ## Input
 

@@ -22,11 +22,20 @@ export interface TurnContext<Subject extends AgentSubject = AgentSubject> {
   request?: Request;
 }
 
+/** Pricing data for one completed AI SDK step, without messages or tool results. */
+export interface StepUsage {
+  readonly stepNumber: number;
+  readonly modelId: string;
+  readonly provider: string;
+  readonly usage: LanguageModelUsage;
+}
+
 export interface SettleContext<
   Subject extends AgentSubject = AgentSubject,
 > extends TurnContext<Subject> {
   /** Sum of every step. In AI SDK 7.1 this is `usage` on the end event. */
   usage: LanguageModelUsage;
+  readonly steps: readonly StepUsage[];
 }
 
 /** What a plugin endpoint handler receives after the subject is resolved. */

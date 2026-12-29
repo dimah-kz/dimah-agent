@@ -10,12 +10,16 @@ const tokenUsage = {
   outputTokens: { total: 1, text: 1, reasoning: 0 },
 };
 
-export function model(waitFor?: Promise<void>) {
+type TokenUsage = Awaited<
+  ReturnType<MockLanguageModelV4["doGenerate"]>
+>["usage"];
+
+export function model(waitFor?: Promise<void>, usage: TokenUsage = tokenUsage) {
   return new MockLanguageModelV4({
     doGenerate: async () => ({
       content: [{ type: "text", text: "ok" }],
       finishReason: { unified: "stop", raw: "stop" },
-      usage: tokenUsage,
+      usage,
       warnings: [],
     }),
     doStream: async () => {
@@ -30,13 +34,25 @@ export function model(waitFor?: Promise<void>) {
             controller.enqueue({
               type: "finish",
               finishReason: { unified: "stop", raw: "stop" },
-              usage: tokenUsage,
+              usage,
             });
             controller.close();
           },
         }),
       };
     },
+  });
+}
+
+export function unreportedModel(input?: number, output?: number) {
+  return model(undefined, {
+    inputTokens: {
+      total: input,
+      noCache: undefined,
+      cacheRead: undefined,
+      cacheWrite: undefined,
+    },
+    outputTokens: { total: output, text: undefined, reasoning: undefined },
   });
 }
 

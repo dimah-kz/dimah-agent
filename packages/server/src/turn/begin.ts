@@ -10,12 +10,14 @@ import {
   type LanguageModelUsage,
   type ModelMessage,
   type PrepareStepFunction,
+  type StepResult,
   type ToolSet,
   type UIMessage,
 } from "ai";
 import type {
   AgentPlugin,
   AgentSubject,
+  StepUsage,
   TurnContext,
   TurnTrigger,
 } from "../plugin/types";
@@ -33,6 +35,13 @@ export interface AgentDefinition<Subject extends AgentSubject = AgentSubject> {
   maxOutputTokens?: number;
   /** Cooperative deadline across the model call and its tool loop. */
   timeoutMs?: number;
+  /** Check access before preparing history, reserving credits or opening tools. */
+  authorize?: (ctx: {
+    subject: Subject;
+    agent: string;
+    trigger: TurnTrigger;
+    request?: Request;
+  }) => boolean | Promise<boolean>;
   /** Chat only. Return trusted history ending in the same user turn. */
   prepareMessages?: (ctx: {
     messages: UIMessage[];
@@ -114,7 +123,7 @@ export async function begin<Subject extends AgentSubject>(
   };
 
   const admitted: AgentPlugin<Subject>[] = [];
-  const completed: { usage: LanguageModelUsage }[] = [];
+  const completed: StepUsage[] = [];
   let started = false;
   let connection: AgentConnection | undefined;
   let finished = false;
@@ -127,7 +136,11 @@ export async function begin<Subject extends AgentSubject>(
   ) => {
     if (finished) return;
     finished = true;
-    const outcome = usage ?? (started ? "abandon" : "release");
+    const outcome = usage
+      ? { usage, steps: completed }
+      : started
+        ? "abandon"
+        : "release";
     const phase = typeof outcome === "string" ? outcome : "settle";
     let failure: { error: unknown; pluginId: string } | undefined;
     try {
@@ -151,6 +164,19 @@ export async function begin<Subject extends AgentSubject>(
 
   try {
     attempt.signal?.throwIfAborted();
+    if (agent.authorize !== undefined) {
+      attempt.phase = "authorize";
+      const allowed: unknown = await agent.authorize({
+        subject: input.subject,
+        agent: input.agentName,
+        trigger: input.trigger,
+        request: input.request,
+      });
+      if (allowed !== true) {
+        throw agentError("AGENT_FORBIDDEN", "Access to this agent was denied.");
+      }
+      attempt.signal?.throwIfAborted();
+    }
     let messages = input.mode === "stream" ? input.messages : undefined;
     if (input.mode === "stream" && agent.prepareMessages) {
       attempt.phase = "prepareMessages";
@@ -231,12 +257,21 @@ export async function begin<Subject extends AgentSubject>(
       allowSystemInMessages: input.mode === "stream" && !!agent.prepareMessages,
       tools,
       activeTools: allow,
-      prepareStep: wrapPrepareStep(allow, agent.prepareStep),
+      prepareStep: wrapPrepareStep(
+        allow,
+        agent.prepareStep,
+        agent.maxOutputTokens,
+      ),
       stopWhen: isStepCount(agent.maxSteps ?? 8),
       maxOutputTokens: agent.maxOutputTokens,
       abortSignal: attempt.signal,
-      onStepEnd: ({ usage }: { usage: LanguageModelUsage }) => {
-        completed.push({ usage });
+      onStepEnd: ({ stepNumber, model, usage }: StepResult<ToolSet>) => {
+        completed.push({
+          stepNumber,
+          modelId: model.modelId,
+          provider: model.provider,
+          usage,
+        });
       },
     };
     attempt.phase = "provider";
@@ -257,12 +292,12 @@ export async function begin<Subject extends AgentSubject>(
       onEnd: (event) =>
         finish(
           event.finishReason === "error"
-            ? usageFromSteps(event.steps)
+            ? usageFromSteps(completed)
             : event.usage,
         ),
       onAbort: (event) => {
         reportStreamFailure(event.reason);
-        return finish(usageFromSteps(event.steps));
+        return finish(usageFromSteps(completed));
       },
       // An error part can precede a final usage event.
       onError: ({ error }) => reportStreamFailure(error),

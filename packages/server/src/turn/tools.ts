@@ -15,6 +15,7 @@ export function filterTools(tools: ToolSet, allow: readonly string[]): ToolSet {
 export function wrapPrepareStep(
   allow: readonly string[],
   prepareStep: PrepareStepFunction<ToolSet> | undefined,
+  maxOutputTokens?: number,
 ): PrepareStepFunction<ToolSet> {
   const allowed = new Set(allow);
   return async (options) => {
@@ -22,15 +23,22 @@ export function wrapPrepareStep(
     const activeTools = (next.activeTools ?? allow).filter((name) =>
       allowed.has(name),
     );
+    const step = { ...next, activeTools };
     if (
-      typeof next.toolChoice === "object" &&
-      !activeTools.includes(next.toolChoice.toolName)
+      typeof step.toolChoice === "object" &&
+      !activeTools.includes(step.toolChoice.toolName)
     ) {
-      return { ...next, activeTools, toolChoice: "none" };
+      step.toolChoice = "none";
     }
-    return {
-      ...next,
-      activeTools,
-    };
+    if (maxOutputTokens !== undefined) {
+      const requested = step.maxOutputTokens;
+      step.maxOutputTokens =
+        requested !== undefined &&
+        Number.isSafeInteger(requested) &&
+        requested > 0
+          ? Math.min(requested, maxOutputTokens)
+          : maxOutputTokens;
+    }
+    return step;
   };
 }

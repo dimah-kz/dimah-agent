@@ -15,6 +15,44 @@ const agents = dimahAgent({
 The [usage plugin](/docs/usage) adds `agents.usage` and a budget route.
 Only the server starts the model.
 
+## Infer the subject in a plugin
+
+```ts
+const agents = dimahAgent({
+  async resolveSubject({ request }) {
+    const user = await currentUser(request);
+    return user ? { id: user.id, orgId: user.orgId, plan: user.plan } : null;
+  },
+  agents: { support: { model } },
+  plugins: (_config) => [
+    usage({
+      client,
+      quote: ({ subject }) => ({
+        hold: 200,
+        budgets: [
+          {
+            id: `org:${subject.orgId}`,
+            limit: subject.plan === "pro" ? 50000 : 1000,
+          },
+        ],
+      }),
+      toCredits: ({ usage }) =>
+        (usage.inputTokens ?? 0) + 4 * (usage.outputTokens ?? 0),
+      canReadBudget: ({ subject, id }) => id === `org:${subject.orgId}`,
+    }),
+  ],
+});
+```
+
+Supply a typed `currentUser` lookup and your [usage client](/docs/usage/schema).
+The factory runs once during setup. Keep its parameter so TypeScript can
+infer the subject returned by `resolveSubject` in the nested callbacks.
+`_config.agentNames` lists the registered names.
+
+An array works for existing plugins. If you create the plugin separately,
+pass its subject type explicitly, for example
+`usage<{ id: string, orgId: string, plan: string }>({...})`.
+
 ## Turn hooks
 
 | Hook             | When it runs                                                           |
@@ -27,7 +65,8 @@ Only the server starts the model.
 
 Hooks receive `subject`, `agent`, `modelId`, `provider`, `userMessageId`, `trigger`, and the HTTP
 `request` when present. Each attempt gets its own `attemptId`, even when a
-retry uses the same `userMessageId`. `settle` also receives `usage`.
+retry uses the same `userMessageId`. `settle` also receives aggregate
+`usage` and an ordered array of [completed steps](/docs/usage/quote).
 
 The server runs `admit`, `beforeProvider`, and `settle` in plugin order.
 If admission stops, only plugins that passed admission receive `release`.

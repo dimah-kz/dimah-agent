@@ -19,17 +19,17 @@ That is worth a library because the AI SDK already is the primitive, the way the
 
 ## What to use, and not rebuild
 
-| Concern                                            | Use                                                                                                                                                 |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model call, tool loop, UI message stream           | `ai` (AI SDK 7): `streamText`, `generateText`, `totalUsage`, the UI message stream                                                                  |
-| MCP client and tool schemas                        | `@ai-sdk/mcp`                                                                                                                                       |
-| Browser chat                                       | `useChat` with `DefaultChatTransport` pointed at this library's URL                                                                                 |
-| Login and orgs                                     | The app. `resolveSubject` reads the session. Better Auth is the expected example, not a dependency.                                                 |
-| This product is itself an MCP server               | `@better-auth/mcp`. Out of scope.                                                                                                                   |
-| Traces                                             | AI SDK telemetry, or Langfuse. A trace is not a ledger.                                                                                             |
-| Boolean plan features ("this org has agents")      | The app's entitlements, read inside `policy`. `@byo-oss/entitlements` can sit beside this library. It cannot hold and release a credit reservation. |
-| Shared gateway for many products and coding agents | LiteLLM, as the source of truth for that deployment. This library is the in-app door, where the user id lives in the app database.                  |
-| Usage tables                                       | FumaDB, inside `@dimah-agent/usage` only. The app does not install `fumadb`.                                                                        |
+| Concern                                            | Use                                                                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Model call, tool loop, UI message stream           | `ai` (AI SDK 7): `streamText`, `generateText`, `totalUsage`, the UI message stream                                                         |
+| MCP client and tool schemas                        | `@ai-sdk/mcp`                                                                                                                              |
+| Browser chat                                       | `useChat` with `DefaultChatTransport` pointed at this library's URL                                                                        |
+| Login and orgs                                     | The app. `resolveSubject` reads the session. Better Auth is the expected example, not a dependency.                                        |
+| This product is itself an MCP server               | `@better-auth/mcp`. Out of scope.                                                                                                          |
+| Traces                                             | AI SDK telemetry, or Langfuse. A trace is not a ledger.                                                                                    |
+| Boolean plan features ("this org has agents")      | The app reads entitlements in `authorize` for agent access and in `policy` for tools. `@byo-oss/entitlements` can sit beside this library. |
+| Shared gateway for many products and coding agents | LiteLLM, as the source of truth for that deployment. This library is the in-app door, where the user id lives in the app database.         |
+| Usage tables                                       | FumaDB, inside `@dimah-agent/usage` only. The app does not install `fumadb`.                                                               |
 
 Do not depend on `mcp-usage-control`, OpenMeter, Overwatch, or `multi-tenant-mcp`. The usage rules below are the reservation idea those projects describe. Their stores are not this ledger.
 
@@ -128,7 +128,7 @@ Without the usage plugin, a turn still requires a subject and a known agent, and
 
 ## Plugins
 
-`plugins` is an array on the instance. A plugin may add hooks, error codes, methods, and HTTP endpoints. A plugin must not start the model. The server is the only place that calls `streamText` or `generateText`.
+`plugins` is an array or a synchronous factory that returns one array at setup. A plugin may add hooks, error codes, methods, and HTTP endpoints. A plugin must not start the model. The server is the only place that calls `streamText` or `generateText`.
 
 A plugin endpoint is created with `createAgentEndpoint`. Its path sits under `/{pluginId}/`, the same rule as dimah-s3. The router mounts it beside the turn route. The subject is resolved before the endpoint handler runs. `agents.routes` lists the turn route and every plugin route.
 
@@ -192,4 +192,10 @@ Build in this order. Do not start a later row while the row above does not work.
 
 ## Open
 
-Not decided. Discuss these against this file and write the result here.
+### Decisions for 0.1.0
+
+- Both entry points call the optional per-agent `authorize` after input validation and before history preparation, admission and tool setup. Only `true` admits a caller when the check is present. Denial is `403 AGENT_FORBIDDEN`. The app owns the rule.
+- `prepareStep` can narrow the agent's per-step output ceiling. Model changes preserve that ceiling.
+- `settle` and `toCredits` receive ordered `steps` with the SDK's step number, model, provider and usage. Keep the aggregate, configured model and price version on the hold. Price all steps in one callback and settle once. No new table.
+- A successful turn missing both token totals settles at the quoted hold unless `unreportedUsage: "toCredits"` delegates to the app. A reported zero or partial total goes to `toCredits`. An interrupted turn without reported counts stays liable until expiry.
+- Job names follow the registered agent keys. A plugin factory receives the agent names and allows TypeScript to infer the resolved subject in nested plugin calls. Existing plugin arrays remain supported.

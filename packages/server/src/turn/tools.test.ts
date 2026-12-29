@@ -18,6 +18,25 @@ describe("filterTools", () => {
 });
 
 describe("wrapPrepareStep", () => {
+  it.each([
+    [100, 250, 100],
+    [100, 45, 45],
+    [100, undefined, 100],
+    [undefined, 250, 250],
+    [100, Number.NaN, 100],
+  ] as const)(
+    "enforces ceiling %s for a step requesting %s",
+    async (ceiling, requested, expected) => {
+      const prepare = wrapPrepareStep(
+        [],
+        () => ({ maxOutputTokens: requested }),
+        ceiling,
+      );
+      const step = await prepare({} as never);
+      expect(step?.maxOutputTokens).toBe(expected);
+    },
+  );
+
   it("does not force a tool outside the effective allow-list", async () => {
     const prepareStep = wrapPrepareStep(["search_code"], () => ({
       toolChoice: { type: "tool", toolName: "create_issue" },

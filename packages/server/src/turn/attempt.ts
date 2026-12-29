@@ -11,6 +11,7 @@ import type { AgentSubject } from "../plugin/types";
 export type ErrorPhase =
   | "request"
   | "resolveSubject"
+  | "authorize"
   | "prepareMessages"
   | "admit"
   | "connect"
@@ -117,7 +118,11 @@ export class Attempt<Subject extends AgentSubject> {
         },
       );
     }
-    if (this.phase === "prepareMessages" || this.phase === "policy") {
+    if (
+      this.phase === "authorize" ||
+      this.phase === "prepareMessages" ||
+      this.phase === "policy"
+    ) {
       return agentError(
         "CONFIGURATION_ERROR",
         "The agent could not prepare the turn.",
