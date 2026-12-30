@@ -3,7 +3,13 @@ title: Holds and retries
 metaTitle: Credit holds, retries, and settlement recovery
 description: Follow a reservation through a retry, an interrupted turn, or a failed database write.
 keywords:
-  [idempotency, concurrent requests, recoverSettlement, onSettlementFailure]
+  [
+    idempotency,
+    concurrent requests,
+    recoverSettlement,
+    deferExpiry,
+    onSettlementFailure,
+  ]
 icon: Lock
 ---
 
@@ -133,3 +139,33 @@ server. Inspect `result.status` before marking the record complete.
 Allow time for recovery when setting `liableTtlMs`. If cleanup keeps the
 full hold before a late report arrives, the server reports
 `SETTLEMENT_FAILED`. Reconcile that case in your app.
+
+## Give one attempt more time
+
+When a saved charge is waiting in your recovery queue, a trusted worker
+can extend the deadline for that attempt. Keep running cleanup for other
+attempts.
+
+```ts
+const result = await agents.usage.deferExpiry({
+  id: recovery.id,
+  until: new Date(Date.now() + 2 * 60 * 60 * 1000),
+});
+```
+
+Pass the exact attempt ID and a valid future `Date`. Use a fixed deadline
+from your queue record across retries. The server checks the state and
+deadline in the same write. Only a liable hold can move to a later deadline.
+
+| Status            | Result                                                      |
+| ----------------- | ----------------------------------------------------------- |
+| `deferred`        | The hold stays liable until the new deadline or settlement. |
+| `unchanged`       | The current deadline is already as late or later.           |
+| `already-settled` | A charge already settled.                                   |
+| `expired`         | Cleanup won the race and closed the hold.                   |
+| `not-liable`      | The attempt is pending, released, missing, or pruned.       |
+
+The hold keeps its credits and its slot on each budget. Call
+`recoverSettlement` as soon as the charge is ready. At or after the new
+deadline, [cleanup](/docs/usage/budgets#clean-up-expired-holds) can still
+keep the full reservation. Deferring a hold never reopens a closed attempt.

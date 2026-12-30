@@ -12,6 +12,7 @@ import {
   type AgentUsageClient,
 } from "../fuma-db";
 import { migrate } from "../migrate";
+import { usageApi } from "../plugin/api";
 import { importDrizzleSchema } from "../test/generated-schema";
 import { preparePrisma } from "../test/prisma";
 import { createFumaLedger } from "./fuma-ledger";
@@ -208,6 +209,80 @@ async function race(client: AgentUsageClient) {
     ).rejects.toMatchObject({ code: "TURN_SETTLED" });
   }
   expect(await ledger.budget("month")).toMatchObject({ used: 30 });
+
+  await raceExpiry(client);
+}
+
+async function raceExpiry(client: AgentUsageClient) {
+  const ledger = createFumaLedger(client);
+  const secondWorker = createFumaLedger(client);
+  const api = usageApi(ledger);
+  const id = crypto.randomUUID();
+  const turn = {
+    holdId: id,
+    subjectId: "arya",
+    agent: "support",
+    userMessageId: "recovery",
+    operationId: "recovery",
+    trigger: "generate" as const,
+    now: new Date(),
+    pendingTtlMs: 60_000,
+    quote: { hold: 10, budgets: [{ id: "recovery", limit: 100 }] },
+  };
+  const cutoff = new Date(Date.now() + 120_000);
+  const until = new Date(+cutoff + 60_000);
+  await ledger.admit(turn);
+  await ledger.markLiable(turn, 1_000);
+  const [deferral, sweep] = await Promise.all([
+    api.deferExpiry({ id, until }),
+    secondWorker.releaseExpired(cutoff, 1),
+  ]);
+  if (sweep.kept) {
+    expect(deferral.status).toBe("expired");
+  } else {
+    expect(deferral.status).toBe("deferred");
+    expect(await api.getHold({ id })).toMatchObject({
+      status: "liable",
+      expiresAt: until,
+    });
+  }
+  const [recovery, finalSweep] = await Promise.all([
+    api.recoverSettlement({ id, credits: 3 }),
+    secondWorker.releaseExpired(until, 1),
+  ]);
+  const expired = sweep.kept + finalSweep.kept;
+  expect(expired).toBeLessThanOrEqual(1);
+  expect(recovery.status).toBe(expired ? "expired" : "settled");
+  expect(await ledger.budget("recovery")).toMatchObject({
+    used: expired ? 10 : 3,
+    openHolds: 0,
+  });
+
+  const other = {
+    ...turn,
+    holdId: crypto.randomUUID(),
+    userMessageId: "other",
+    operationId: "other",
+  };
+  await ledger.admit(other);
+  await ledger.markLiable(other, 1_000);
+  await Promise.all([
+    ledger.deferExpiry(other.holdId, until),
+    secondWorker.deferExpiry(other.holdId, cutoff),
+  ]);
+  expect(await api.getHold({ id: other.holdId })).toMatchObject({
+    expiresAt: until,
+  });
+  const [charge, cleanup] = await Promise.all([
+    api.recoverSettlement({ id: other.holdId, credits: 3 }),
+    secondWorker.releaseExpired(cutoff, 1),
+  ]);
+  expect(charge.status).toBe("settled");
+  expect(cleanup.kept).toBe(0);
+  expect(await ledger.budget("recovery")).toMatchObject({
+    used: expired ? 13 : 6,
+    openHolds: 0,
+  });
 }
 
 describe.runIf(connectionString)("PostgreSQL connection pool", () => {

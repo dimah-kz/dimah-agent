@@ -16,6 +16,10 @@ export function isUsageId(value: unknown): value is string {
   );
 }
 
+export function isHoldId(value: unknown): value is string {
+  return isUsageId(value) && value.length <= 36;
+}
+
 export function isTurnTrigger(value: unknown): value is TurnTrigger {
   return (
     value === "generate" ||

@@ -202,6 +202,13 @@ assert.deepEqual(operation, {
   pruned: false,
 });
 const hold = await agents.usage.getHold({ id: result.attemptId });
+assert.deepEqual(
+  await agents.usage.deferExpiry({
+    id: result.attemptId,
+    until: new Date(Date.now() + 7_200_000),
+  }),
+  { status: "already-settled" },
+);
 assert.equal(hold?.metadata?.agents, "summary");
 assert.equal(hold?.budgets[0]?.maxOpenHolds, 2);
 

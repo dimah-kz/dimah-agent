@@ -9,6 +9,7 @@ export { usage, type UsageOptions, type UsagePlugin } from "./plugin/usage";
 export type {
   BudgetQuote,
   BudgetSnapshot,
+  DeferExpiryResult,
   OperationKey,
   OperationSnapshot,
   RecoveryInput,

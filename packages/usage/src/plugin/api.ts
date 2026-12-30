@@ -1,8 +1,9 @@
-import { isTurnTrigger, isUsageId } from "../schema/identifiers";
+import { isHoldId, isTurnTrigger, isUsageId } from "../schema/identifiers";
 import { assertCredits } from "../store/credits";
 import type { HistoryApi } from "../store/history";
 import type {
   BudgetSnapshot,
+  DeferExpiryResult,
   OperationKey,
   OperationSnapshot,
   RecoveryInput,
@@ -15,6 +16,11 @@ export interface UsageApi extends HistoryApi {
   /** Find the open or settled attempt for this key. Released attempts do not block retries. */
   getOperation: (input: OperationKey) => Promise<OperationSnapshot | null>;
   recoverSettlement: (input: RecoveryInput) => Promise<SettlementResult>;
+  /** Extend one liable attempt's recovery window without changing its reservation. */
+  deferExpiry: (input: {
+    id: string;
+    until: Date;
+  }) => Promise<DeferExpiryResult>;
   budget: (input: { id: string }) => Promise<BudgetSnapshot>;
   releaseExpired: (input?: { now?: Date; limit?: number }) => Promise<{
     released: number;
@@ -34,6 +40,16 @@ export function usageApi(ledger: UsageStore): UsageApi {
         throw new RangeError("Invalid operation key.");
       }
       return ledger.getOperation({ subjectId, agent, trigger, operationId });
+    },
+    async deferExpiry({ id, until }) {
+      if (!isHoldId(id)) throw new RangeError("Invalid attempt id.");
+      if (
+        !(until instanceof Date) ||
+        !Number.isFinite(until.getTime()) ||
+        until.getTime() <= Date.now()
+      )
+        throw new RangeError("Expected a future expiry date.");
+      return ledger.deferExpiry(id, new Date(until));
     },
     async recoverSettlement({
       id,
