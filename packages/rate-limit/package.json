@@ -6,6 +6,7 @@
     "dimah-agent",
     "rate-limit",
     "ai-sdk",
+    "drizzle-orm",
     "kysely"
   ],
   "homepage": "https://agent.dimah.dev/docs/rate-limit",
@@ -28,6 +29,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./drizzle": {
+      "types": "./dist/drizzle.d.ts",
+      "default": "./dist/drizzle.js"
     },
     "./kysely": {
       "types": "./dist/kysely.d.ts",
@@ -62,6 +67,8 @@
     "@workspace/vitest-config": "workspace:*",
     "ai": "catalog:",
     "better-sqlite3": "catalog:",
+    "drizzle-kit": "1.0.0-rc.6",
+    "drizzle-orm": "catalog:",
     "eslint": "catalog:",
     "kysely": "catalog:",
     "pg": "8.23.1",
@@ -72,9 +79,13 @@
   },
   "peerDependencies": {
     "@dimah-agent/server": "0.7.0",
+    "drizzle-orm": ">=1.0.0-rc.6 <2.0.0",
     "kysely": "^0.29.8"
   },
   "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    },
     "kysely": {
       "optional": true
     }

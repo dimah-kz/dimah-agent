@@ -1,10 +1,16 @@
 import { dimahAgent } from "@dimah-agent/server";
 import { MockLanguageModelV4 } from "ai/test";
 import Database from "better-sqlite3";
+import {
+  generateDrizzleJson,
+  generateMigration,
+} from "drizzle-kit/api-postgres";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { Kysely, PostgresDialect, SqliteDialect } from "kysely";
 import { Pool } from "pg";
 import { it, expect, vi, expectTypeOf } from "vitest";
 import { rateLimit, type RateLimitStore } from "./index";
+import { drizzleRateLimitStore, rateLimitTable } from "./drizzle";
 import { createRateLimitTable, kyselyRateLimitStore } from "./kysely";
 import { createMemoryRateLimitStore } from "./testing";
 
@@ -34,6 +40,16 @@ async function checkStore(store: RateLimitStore, other: RateLimitStore) {
   );
   expect(burst.filter((value) => value === null)).toHaveLength(3);
   expect(burst.filter((value) => value === 60_000)).toHaveLength(9);
+  // The key alone cannot identify a counter. Use real bigint-sized timestamps.
+  const resetAt = 1_800_000_000_000;
+  const long = { ...window, key: "shared", resetAt };
+  const short = { ...long, windowMs: 1_000 };
+  expect(await store.consume([short, long])).toBeNull();
+  expect(await other.consume([short])).toBe(resetAt);
+  const rollover = { ...short, resetAt: resetAt + 1_000 };
+  expect(await other.consume([rollover, long])).toBe(resetAt);
+  expect(await store.consume([rollover])).toBeNull();
+  expect(await other.consume([short, long])).toBe(rollover.resetAt);
 }
 
 it("rolls back every rule on denial, handles rollover and rejects stale windows", async () => {
@@ -56,33 +72,78 @@ it("serializes SQLite writers across instances and rolls back denied windows", a
   }
 });
 
+async function migration() {
+  const before = await generateDrizzleJson({});
+  const after = await generateDrizzleJson({ rateLimitTable });
+  return generateMigration(before, after);
+}
+
+it("exports a Drizzle Kit schema matching the existing counter table", async () => {
+  const sql = (await migration()).join("\n");
+  expect(sql).toContain('CREATE TABLE "dimah_agent_rate_limit"');
+  expect(sql).toContain('"bucket" varchar(255)');
+  expect(sql).toContain('"window_ms" integer');
+  expect(sql).toContain('"reset_at_ms" bigint NOT NULL');
+  expect(sql).toContain('"used" integer NOT NULL');
+  expect(sql).toContain(
+    'CONSTRAINT "dimah_agent_rate_limit_pk" PRIMARY KEY("bucket","window_ms")',
+  );
+});
+
 const connectionString = process.env.DIMAH_AGENT_TEST_POSTGRES_URL;
-it.runIf(connectionString)(
-  "limits independent PostgreSQL connections",
-  async () => {
+it.runIf(connectionString).each(["kysely", "drizzle", "mixed"])(
+  "shares PostgreSQL counters across connections with %s stores",
+  async (adapter) => {
     expect.hasAssertions();
     const schema = "limits_" + crypto.randomUUID().replaceAll("-", "");
     const pool = new Pool({
       connectionString,
       options: "-c search_path=" + schema,
     });
-    const db = new Kysely({ dialect: new PostgresDialect({ pool }) });
+    const drizzleStore = () =>
+      drizzleRateLimitStore({
+        db: drizzle({ client: pool }),
+        provider: "postgresql",
+      });
+    const db =
+      adapter === "drizzle"
+        ? undefined
+        : new Kysely({ dialect: new PostgresDialect({ pool }) });
+    const store = db ? kyselyRateLimitStore(db) : drizzleStore();
+    const other =
+      db && adapter === "kysely" ? kyselyRateLimitStore(db) : drizzleStore();
     try {
-      await db.schema.createSchema(schema).execute();
+      await pool.query(`CREATE SCHEMA "${schema}"`);
       try {
-        await createRateLimitTable(db);
-        await checkStore(kyselyRateLimitStore(db), kyselyRateLimitStore(db));
+        // The adapter must never install missing tables during admission.
+        await expect(store.consume([window])).rejects.toThrow();
+        if (db) {
+          await createRateLimitTable(db);
+        } else {
+          for (const statement of await migration())
+            await pool.query(statement);
+        }
+        await checkStore(store, other);
+        await checkRetryDelay(store, other);
       } finally {
-        await db.schema.dropSchema(schema).cascade().execute();
+        await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
       }
     } finally {
-      await db.destroy();
+      if (db) await db.destroy();
+      else await pool.end();
     }
   },
 );
 
 it("shares the window across jobs and HTTP and forwards the longest Retry-After", async () => {
-  const store = createMemoryRateLimitStore();
+  expect.hasAssertions();
+  await checkRetryDelay(createMemoryRateLimitStore());
+});
+
+async function checkRetryDelay(
+  firstStore: RateLimitStore,
+  secondStore = firstStore,
+) {
   const connect = vi.fn(() => ({ tools: {} }));
   const model = new MockLanguageModelV4({
     doGenerate: async () => ({
@@ -95,7 +156,7 @@ it("shares the window across jobs and HTTP and forwards the longest Retry-After"
       },
     }),
   });
-  function instance() {
+  function instance(store: RateLimitStore) {
     return dimahAgent({
       agents: { support: { model, connect } },
       resolveSubject: () => subject,
@@ -113,8 +174,8 @@ it("shares the window across jobs and HTTP and forwards the longest Retry-After"
       ],
     });
   }
-  const first = instance(),
-    second = instance();
+  const first = instance(firstStore),
+    second = instance(secondStore);
   const now = vi.spyOn(Date, "now").mockReturnValue(60_050);
   await first.api.generate(job);
   await expect(
@@ -145,7 +206,7 @@ it("shares the window across jobs and HTTP and forwards the longest Retry-After"
   now.mockReturnValue(120_000);
   await expect(second.api.generate(job)).resolves.toMatchObject({ text: "ok" });
   expect(connect).toHaveBeenCalledTimes(2);
-});
+}
 
 it("denies missing, invalid and duplicate rules and fails closed on store errors", async () => {
   const connect = vi.fn(() => ({ tools: {} }));
