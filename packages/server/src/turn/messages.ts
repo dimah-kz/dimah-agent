@@ -9,7 +9,7 @@ import {
   type UIMessage,
 } from "ai";
 import { agentError } from "../error";
-import type { SetupContext } from "./begin";
+import type { SetupContext } from "./types";
 import type { AgentSubject, TurnTrigger } from "../plugin/types";
 
 /** Only app-verified history can continue a tool call. Reuse its ID across retries. */

@@ -93,6 +93,10 @@ describe("SDK job output", () => {
       attemptId: result.attemptId,
       text: result.text,
       output: result.output,
+      finishReason: "stop",
+      stoppedBy: "model",
+      stepCount: 1,
+      stopReasons: [],
     });
     expect(settle).toHaveBeenCalledTimes(1);
     const invalid = setup('{"answer":false}');
@@ -151,7 +155,7 @@ describe("SDK job output", () => {
           connect: () => ({
             tools: { read: tool({ inputSchema: z.object({}), execute }) },
           }),
-          policy: () => ({ tools: ["read"] }),
+          policy: () => ({ tools: ["read"], maxToolCalls: 1 }),
         },
       },
       plugins: [{ id: "ledger", hooks: { admit } }],
@@ -195,6 +199,7 @@ describe("SDK job output", () => {
     ).resolves.toMatchObject({ text: "done" });
     expect(admit).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenCalledTimes(1);
+    expect(model.doGenerateCalls[0]?.tools ?? []).toEqual([]);
   });
 
   it("rejects orphaned tool results and approvals before admission", async () => {
@@ -490,6 +495,10 @@ describe("SDK chat stream", () => {
     const event = save.mock.calls[0]?.[0];
     expect(event).toMatchObject({
       outcome: { status: "completed" },
+      finishReason: "stop",
+      stoppedBy: "model",
+      stepCount: 1,
+      stopReasons: [],
       subject,
       context: { ticket: "case-1" },
       attemptId: response.headers.get("x-dimah-attempt-id"),

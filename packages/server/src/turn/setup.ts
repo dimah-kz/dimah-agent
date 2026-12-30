@@ -1,8 +1,9 @@
 import { addAbortListener } from "node:events";
 import { filterTools } from "./tools";
+import { limitTools } from "./tool-limits";
 import type { AgentSubject, TurnContext } from "../plugin/types";
 import type { Attempt } from "./attempt";
-import type { AgentConnection, AgentDefinition } from "./begin";
+import type { AgentConnection, AgentDefinition } from "./types";
 
 /** Stop the setup clock before the SDK starts, including for clients that
  * keep a reference to the signal for the lifetime of their connection. */
@@ -100,5 +101,5 @@ export async function connectTools<S extends AgentSubject, C>(
   const policy = resolvePolicy
     ? await lookup(abortSignal, () => resolvePolicy(toolContext))
     : { tools: [] };
-  return filterTools(connection.tools, policy.tools);
+  return limitTools(filterTools(connection.tools, policy.tools), policy);
 }

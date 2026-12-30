@@ -4,11 +4,8 @@ import {
   type ModelMessage,
   type OutputInterface,
 } from "ai";
-import {
-  begin,
-  type AgentDefinition,
-  type GenerateOutcome,
-} from "../turn/begin";
+import { begin } from "../turn/begin";
+import type { AgentDefinition, GenerateOutcome } from "../turn/types";
 import { Attempt, type ErrorHandler } from "../turn/attempt";
 import { agentError } from "../error";
 import type { AgentPlugin, AgentSubject } from "../plugin/types";

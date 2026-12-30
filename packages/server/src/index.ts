@@ -10,7 +10,9 @@ export type {
   AgentPolicy,
   GenerateOutcome,
   ToolContext,
-} from "./turn/begin";
+  StopReason,
+  TurnDetails,
+} from "./turn/types";
 export type { AgentChatOptions, ChatEndEvent } from "./turn/chat";
 export type { TrustedContinuation } from "./turn/messages";
 export {
