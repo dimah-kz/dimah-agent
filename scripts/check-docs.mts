@@ -43,6 +43,7 @@ assert(pages.has("/docs"), "Missing overview in /llms.txt");
 for (const file of [
   "README.md",
   "packages/server/README.md",
+  "packages/rate-limit/README.md",
   "packages/usage/README.md",
 ]) {
   markdown.set(file, await readFile(file, "utf8"));

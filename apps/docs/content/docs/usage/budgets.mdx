@@ -69,7 +69,11 @@ remains in `used`. Run this call from a recurring server job.
 const { released, kept } = await agents.usage.releaseExpired();
 ```
 
-The job processes expired holds in batches. The two counts include only
+The job processes expired holds in batches. To bound one scheduled run,
+pass `releaseExpired({ limit: 100 })`. The limit is a positive safe integer
+shared by pending and liable holds, with the earliest deadlines first.
+A competing worker can close a selected hold, so the two counts can add
+up to less than the limit. Omit it to process the entire backlog. The two counts include only
 holds this call closed. Set the timeouts on [`usage()`](/docs/usage).
 
 | Option         | Default    | What happens at cleanup                           |

@@ -29,6 +29,7 @@ export type ErrorPhase =
   | "stopWhen"
   | "provider"
   | "chatEnd"
+  | "onResult"
   | "settle"
   | "release"
   | "abandon"
@@ -93,12 +94,18 @@ export class Attempt<Subject extends AgentSubject> {
       throw new AgentError(failure.code, failure.status, failure.message, {
         attemptId: this.id,
         retryable: failure.retryable,
+        retryAfterSeconds: failure.retryAfterSeconds,
         cause: error,
       });
     }
   }
 
   private failure(error: unknown) {
+    if (this.phase === "onResult")
+      return agentError(
+        "RESULT_SAVE_FAILED",
+        "The job result could not be saved.",
+      );
     if (isAgentError(error)) return error;
     if (this.phase === "settle")
       return agentError("SETTLEMENT_FAILED", "The turn could not be settled.");

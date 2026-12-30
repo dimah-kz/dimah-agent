@@ -1,6 +1,5 @@
 import {
   generateText,
-  isStepCount,
   streamText,
   type InferGenerateOutput,
   type LanguageModel,
@@ -8,7 +7,6 @@ import {
   type ModelMessage,
   type OutputInterface,
   type PrepareStepFunction,
-  type StepResult,
   type StopCondition,
   type ToolSet,
   type UIMessage,
@@ -24,8 +22,11 @@ import type { Attempt } from "./attempt";
 import { agentError } from "../error";
 import { chatPrompt, prepareChat, type PrepareMessages } from "./messages";
 import { chatResponse, type AgentChatOptions } from "./chat";
-import { finishHooks } from "./hooks";
-import { filterTools, wrapPrepareStep } from "./tools";
+import { finalizer } from "./finalize";
+import { usageFromSteps } from "./usage";
+import { sdkSettings } from "./settings";
+import { setupDeadline, lookup, connectTools } from "./setup";
+import { admit, commitAdmission } from "./hooks";
 
 export interface AgentDefinition<
   Subject extends AgentSubject = AgentSubject,
@@ -47,11 +48,14 @@ export interface AgentDefinition<
   maxOutputTokens?: number;
   /** Cooperative deadline across the model call and its tool loop. */
   timeoutMs?: number;
+  /** Separate deadline for authorization, admission and tool setup. */
+  setupTimeoutMs?: number;
   /** Check access before preparing history, reserving credits or opening tools. */
   authorize?: (ctx: {
     subject: Subject;
     context: Context;
     agent: string;
+    abortSignal: AbortSignal;
     trigger: TurnTrigger;
     request?: Request;
   }) => boolean | Promise<boolean>;
@@ -61,12 +65,14 @@ export interface AgentDefinition<
     subject: Subject;
     context: Context;
     agent: string;
+    abortSignal: AbortSignal;
     request?: Request;
   }) => Promise<AgentConnection> | AgentConnection;
   policy?: (ctx: {
     subject: Subject;
     context: Context;
     agent: string;
+    abortSignal: AbortSignal;
   }) => Promise<AgentPolicy> | AgentPolicy;
   prepareStep?: PrepareStepFunction<ToolSet>;
 }
@@ -105,6 +111,9 @@ interface GenerateInput<
   request?: never;
   prompt: string | ModelMessage[];
   output?: Spec;
+  onResult?(
+    result: Omit<GenerateOutcome<Spec>, "usage">,
+  ): void | PromiseLike<void>;
   trigger: "generate";
 }
 
@@ -133,7 +142,12 @@ export async function begin<Subject extends AgentSubject, Context>(
 ): Promise<Response | GenerateOutcome<OutputInterface | undefined>> {
   const { agent, attempt } = input;
   const { model } = agent;
-  let ctx: TurnContext<Subject, Context> = {
+  const caller = attempt.signal;
+  const setup = setupDeadline(caller, agent.setupTimeoutMs);
+  const abortSignal = setup.signal;
+  attempt.signal = abortSignal;
+  const ctx = {
+    abortSignal,
     attemptId: attempt.id,
     source: input.mode === "generate" ? "job" : "chat",
     operationId: input.operationId,
@@ -145,59 +159,31 @@ export async function begin<Subject extends AgentSubject, Context>(
     userMessageId: input.userMessageId,
     trigger: input.trigger,
     request: input.request,
-  };
+  } satisfies TurnContext<Subject, Context>;
 
   const admitted: AgentPlugin<Subject, Context>[] = [];
   const completed: StepUsage[] = [];
-  let started = false;
-  let connection: AgentConnection | undefined;
-  let finished = false;
-
-  // If generate succeeded, surface its first settlement failure to the job.
-  // Streaming and cleanup failures are observable even after a response or denial.
-  const finish = async (
-    usage?: LanguageModelUsage | null,
-    propagate = false,
-  ) => {
-    if (finished) return;
-    finished = true;
-    const outcome = usage
-      ? { usage, steps: completed }
-      : started
-        ? "abandon"
-        : "release";
-    const phase = typeof outcome === "string" ? outcome : "settle";
-    let failure: { error: unknown; pluginId: string } | undefined;
-    try {
-      await finishHooks(admitted, ctx, outcome, (error, pluginId) => {
-        if (propagate && !failure) failure = { error, pluginId };
-        else attempt.report(error, phase, pluginId);
-      });
-    } finally {
-      try {
-        await connection?.close?.();
-      } catch (error) {
-        attempt.report(error, "close");
-      }
-    }
-    if (failure) {
-      attempt.phase = phase;
-      attempt.pluginId = failure.pluginId;
-      throw failure.error;
-    }
-  };
-
+  const { finish, markStarted, connected } = finalizer(
+    attempt,
+    ctx,
+    admitted,
+    completed,
+  );
   try {
     attempt.signal?.throwIfAborted();
-    if (agent.authorize !== undefined) {
+    const authorize = agent.authorize;
+    if (authorize !== undefined) {
       attempt.phase = "authorize";
-      const allowed: unknown = await agent.authorize({
-        subject: input.subject,
-        context: input.context,
-        agent: input.agentName,
-        trigger: input.trigger,
-        request: input.request,
-      });
+      const allowed: unknown = await lookup(abortSignal, () =>
+        authorize({
+          abortSignal,
+          subject: input.subject,
+          context: input.context,
+          agent: input.agentName,
+          trigger: input.trigger,
+          request: input.request,
+        }),
+      );
       if (allowed !== true) {
         throw agentError("AGENT_FORBIDDEN", "Access to this agent was denied.");
       }
@@ -206,73 +192,42 @@ export async function begin<Subject extends AgentSubject, Context>(
     let messages: UIMessage[] | undefined;
     if (input.mode === "stream") {
       attempt.phase = "prepareMessages";
-      const chat = await prepareChat(
-        {
-          messages: input.messages,
-          subject: input.subject,
-          context: input.context,
-          agent: input.agentName,
-          request: input.request,
-          trigger: input.trigger,
-        },
-        agent.prepareMessages,
-        input.userMessageId,
-        input.operationId,
+      const chat = await lookup(abortSignal, () =>
+        prepareChat(
+          {
+            abortSignal,
+            messages: input.messages,
+            subject: input.subject,
+            context: input.context,
+            agent: input.agentName,
+            request: input.request,
+            trigger: input.trigger,
+          },
+          agent.prepareMessages,
+          input.userMessageId,
+          input.operationId,
+        ),
       );
       messages = chat.messages;
-      ctx = { ...ctx, operationId: chat.operationId };
+      ctx.operationId = chat.operationId;
     }
 
-    attempt.phase = "admit";
-    for (const plugin of input.plugins) {
-      attempt.signal?.throwIfAborted();
-      attempt.pluginId = plugin.id;
-      await plugin.hooks?.admit?.(ctx);
-      admitted.push(plugin);
-      attempt.pluginId = undefined;
-    }
+    await admit(input.plugins, admitted, attempt, ctx);
+    const tools = await connectTools(agent, attempt, ctx, connected);
 
-    attempt.signal?.throwIfAborted();
-    attempt.phase = "connect";
-    connection = agent.connect
-      ? await agent.connect({
-          subject: input.subject,
-          context: input.context,
-          agent: input.agentName,
-          request: input.request,
-        })
-      : { tools: {} };
-
-    attempt.phase = "policy";
-    const policy = agent.policy
-      ? await agent.policy({
-          subject: input.subject,
-          context: input.context,
-          agent: input.agentName,
-        })
-      : { tools: [] };
-    const tools = filterTools(connection.tools, policy.tools);
-    const allow = Object.keys(tools);
     attempt.phase = "prepareMessages";
     const prompt =
       input.mode === "generate"
         ? { prompt: input.prompt }
         : {
-            messages: await chatPrompt(
-              messages ?? input.messages,
-              tools,
-              input.trigger,
+            messages: await lookup(abortSignal, () =>
+              chatPrompt(messages ?? input.messages, tools, input.trigger),
             ),
           };
 
-    attempt.phase = "beforeProvider";
-    for (const plugin of admitted) {
-      attempt.signal?.throwIfAborted();
-      attempt.pluginId = plugin.id;
-      await plugin.hooks?.beforeProvider?.(ctx);
-      attempt.pluginId = undefined;
-    }
-    attempt.signal?.throwIfAborted();
+    await commitAdmission(admitted, attempt, ctx);
+    setup.stop();
+    attempt.signal = caller;
     if (agent.timeoutMs !== undefined) {
       const timeout = AbortSignal.timeout(agent.timeoutMs);
       attempt.signal = attempt.signal
@@ -281,75 +236,33 @@ export async function begin<Subject extends AgentSubject, Context>(
     }
     // The SDK may fail during preparation before invoking any provider.
     // Approved tool executions may start even earlier than the first model call.
-    const markStarted = () => {
-      started = true;
-    };
-    const prepareStep = wrapPrepareStep(
-      allow,
-      agent.prepareStep,
-      agent.maxOutputTokens,
-    );
-    const stopWhen: StopCondition<ToolSet>[] = [
-      isStepCount(agent.maxSteps ?? 8),
-    ];
-    const conditions =
-      typeof agent.stopWhen === "function"
-        ? [agent.stopWhen]
-        : (agent.stopWhen ?? []);
-    for (const condition of conditions) {
-      stopWhen.push(async (options) => {
-        try {
-          return await condition(options);
-        } catch (error) {
-          attempt.phase = "stopWhen";
-          throw error;
-        }
-      });
-    }
     const settings = {
       ...prompt,
-      model,
-      instructions: agent.instructions,
-      // Incoming chat system messages were rejected before the app hook.
+      ...sdkSettings(agent, attempt, tools, completed, markStarted),
       allowSystemInMessages: input.mode === "stream" && !!agent.prepareMessages,
-      tools,
-      activeTools: allow,
-      onLanguageModelCallStart: markStarted,
-      onToolExecutionStart: markStarted,
-      prepareStep: async (options: Parameters<typeof prepareStep>[0]) => {
-        try {
-          return await prepareStep(options);
-        } catch (error) {
-          attempt.phase = "prepareStep";
-          throw error;
-        }
-      },
-      stopWhen,
-      maxRetries: agent.maxRetries,
-      toolCallConcurrency: agent.toolCallConcurrency,
-      maxOutputTokens: agent.maxOutputTokens,
-      abortSignal: attempt.signal,
-      onStepEnd: ({ stepNumber, model, usage }: StepResult<ToolSet>) => {
-        completed.push({
-          stepNumber,
-          modelId: model.modelId,
-          provider: model.provider,
-          usage,
-        });
-      },
     };
     attempt.phase = "provider";
     if (input.mode === "generate") {
       const result = await generateText({ ...settings, output: input.output });
-      await finish(result.usage, true);
-      // Only read the SDK's output getter when requested. A tool-only
-      // response without a final text step may legitimately have no output.
-      return {
-        attemptId: attempt.id,
-        text: result.text,
-        usage: result.usage,
-        ...(input.output && { output: result.output }),
-      };
+      // Keep mutable billing data out of the app persistence callback.
+      let saved = false;
+      try {
+        const response = {
+          attemptId: attempt.id,
+          text: result.text,
+          ...(input.output && { output: result.output }),
+        };
+        if (input.onResult) {
+          attempt.phase = "onResult";
+          await input.onResult({ ...response });
+          attempt.phase = "provider";
+        }
+        saved = true;
+        return { ...response, usage: result.usage };
+      } finally {
+        // Invalid output and failed persistence still incur provider usage.
+        await finish(result.usage, saved);
+      }
     }
 
     let reported = false;
@@ -389,40 +302,7 @@ export async function begin<Subject extends AgentSubject, Context>(
   } catch (error) {
     await finish(usageFromSteps(completed));
     throw error;
+  } finally {
+    setup.stop();
   }
-}
-
-function usageFromSteps(
-  steps: readonly { usage: LanguageModelUsage }[],
-): LanguageModelUsage | null {
-  // A missing count and an explicit zero have different billing semantics.
-  function sum(read: (usage: LanguageModelUsage) => number | undefined) {
-    let total: number | undefined;
-    for (const step of steps) {
-      const count = read(step.usage);
-      if (count !== undefined) total = (total ?? 0) + count;
-    }
-    return total;
-  }
-
-  const inputTokens = sum((usage) => usage.inputTokens);
-  const outputTokens = sum((usage) => usage.outputTokens);
-  if (inputTokens === undefined && outputTokens === undefined) return null;
-  if (steps.length === 1) return steps[0]?.usage ?? null;
-  return {
-    inputTokens,
-    outputTokens,
-    totalTokens: (inputTokens ?? 0) + (outputTokens ?? 0),
-    inputTokenDetails: {
-      noCacheTokens: sum((usage) => usage.inputTokenDetails.noCacheTokens),
-      cacheReadTokens: sum((usage) => usage.inputTokenDetails.cacheReadTokens),
-      cacheWriteTokens: sum(
-        (usage) => usage.inputTokenDetails.cacheWriteTokens,
-      ),
-    },
-    outputTokenDetails: {
-      textTokens: sum((usage) => usage.outputTokenDetails.textTokens),
-      reasoningTokens: sum((usage) => usage.outputTokenDetails.reasoningTokens),
-    },
-  };
 }

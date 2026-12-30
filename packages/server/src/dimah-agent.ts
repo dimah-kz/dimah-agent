@@ -105,19 +105,21 @@ export function dimahAgent<
       "maxSteps",
       "maxOutputTokens",
       "timeoutMs",
+      "setupTimeoutMs",
       "toolCallConcurrency",
       "maxRetries",
     ] as const) {
       const value = agent[key];
+      const timeout = key === "timeoutMs" || key === "setupTimeoutMs";
       const minimum = key === "maxRetries" ? 0 : 1;
       if (
         value !== undefined &&
         (!Number.isSafeInteger(value) ||
           value < minimum ||
-          (key === "timeoutMs" && value > 2_147_483_647))
+          (timeout && value > 2_147_483_647))
       ) {
         throw new RangeError(
-          `${key} for "${name}" must be a ${minimum ? "positive" : "nonnegative"} integer${key === "timeoutMs" ? " up to 2147483647" : ""}.`,
+          `${key} for "${name}" must be a ${minimum ? "positive" : "nonnegative"} integer${timeout ? " up to 2147483647" : ""}.`,
         );
       }
     }

@@ -30,7 +30,12 @@ export function applyPlugins<Subject extends AgentSubject, Context>(
   const routes: { method: string; path: string }[] = [];
   const seenRoutes = new Set<string>();
 
+  let hasCommit = false;
   for (const plugin of plugins) {
+    if (plugin.hooks?.commitAdmission) {
+      if (hasCommit) throw new Error("Only one plugin can commit admission.");
+      hasCommit = true;
+    }
     if (!PLUGIN_ID.test(plugin.id)) {
       throw new Error(
         `Plugin id "${plugin.id}" is invalid. Use a lowercase letter, then letters, digits, or hyphens.`,

@@ -29,6 +29,7 @@ const expected = {
   TURN_ABORTED: 408,
   CONFIGURATION_ERROR: 500,
   SETTLEMENT_FAILED: 500,
+  RESULT_SAVE_FAILED: 500,
   INTERNAL_ERROR: 500,
 } satisfies Record<ServerErrorCode, number>;
 

@@ -12,6 +12,7 @@
     "tools",
     "mcp",
     "plugins",
+    "rate-limit",
     "errors",
     "---Usage---",
     "...usage"

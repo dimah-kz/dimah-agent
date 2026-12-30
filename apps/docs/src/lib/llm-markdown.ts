@@ -20,7 +20,8 @@ export function inlineMdxComponents(markdown: string): string {
       },
     )
     .replaceAll(
-      /<ErrorCodeTable(?:\s+raisedBy="(server|usage)")?\s*\/>/g,
-      (_, raisedBy?: "server" | "usage") => errorCodeTableMarkdown(raisedBy),
+      /<ErrorCodeTable(?:\s+raisedBy="(server|usage|rate-limit)")?\s*\/>/g,
+      (_, raisedBy?: "server" | "usage" | "rate-limit") =>
+        errorCodeTableMarkdown(raisedBy),
     );
 }

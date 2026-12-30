@@ -61,7 +61,7 @@ export type UsageOptions<
       },
   ) => number | Promise<number>;
   quote: (
-    input: PricingContext<Subject, Context>,
+    input: PricingContext<Subject, Context> & { abortSignal?: AbortSignal },
   ) => UsageQuote | Promise<UsageQuote>;
   /** Successful turn with neither input nor output tokens reported. Defaults to "hold". */
   unreportedUsage?: "hold" | "toCredits";
@@ -89,7 +89,7 @@ export interface UsageApi extends HistoryApi {
   getOperation: (input: OperationKey) => Promise<OperationSnapshot | null>;
   recoverSettlement: (input: RecoveryInput) => Promise<SettlementResult>;
   budget: (input: { id: string }) => Promise<BudgetSnapshot>;
-  releaseExpired: (input?: { now?: Date }) => Promise<{
+  releaseExpired: (input?: { now?: Date; limit?: number }) => Promise<{
     released: number;
     kept: number;
   }>;
@@ -190,11 +190,13 @@ export function usage<
       if (!isUsageId(id)) throw new RangeError("Invalid budget id.");
       return ledger.budget(id);
     },
-    async releaseExpired({ now = new Date() } = {}) {
+    async releaseExpired({ now = new Date(), limit } = {}) {
       if (!Number.isFinite(now.getTime())) {
         throw new RangeError("Invalid cleanup date.");
       }
-      return ledger.releaseExpired(new Date(now));
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+        throw new RangeError("Cleanup limit must be a positive safe integer.");
+      return ledger.releaseExpired(new Date(now), limit);
     },
   };
 
@@ -211,7 +213,13 @@ export function usage<
     hooks: {
       async admit(ctx) {
         assertTurnIds(ctx);
-        const quote = validateQuote(await options.quote(pricingContext(ctx)));
+        const quote = validateQuote(
+          await options.quote({
+            ...pricingContext(ctx),
+            abortSignal: ctx.abortSignal,
+          }),
+        );
+        ctx.abortSignal?.throwIfAborted();
         await ledger.admit({
           ...reservation(ctx),
           trigger: ctx.trigger,
@@ -227,7 +235,7 @@ export function usage<
           pricingVersion: quote.pricingVersion,
         });
       },
-      async beforeProvider(ctx) {
+      async commitAdmission(ctx) {
         await ledger.markLiable(reservation(ctx), liableTtlMs);
       },
       async settle(ctx) {

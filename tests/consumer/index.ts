@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { rateLimit } from "@dimah-agent/rate-limit";
+import { createMemoryRateLimitStore } from "@dimah-agent/rate-limit/testing";
 import {
   agentError,
   createAgentEndpoint,
@@ -62,6 +64,12 @@ const agents = dimahAgent({
         ),
       },
     },
+    rateLimit({
+      store: createMemoryRateLimitStore(),
+      rules: ({ subject, context }) => [
+        { key: subject.orgId + context.projectId, limit: 10, windowMs: 60_000 },
+      ],
+    }),
     usage({
       ledger: createMemoryLedger(),
       quote: ({ context }) => ({
@@ -121,6 +129,7 @@ assert.equal(balance.used, 2);
 assert.equal(balance.openHolds, 0);
 assert.equal(balance.maxOpenHolds, 2);
 assert.equal(agents.$ERROR_CODES.TOO_MANY_OPEN_HOLDS, 429);
+assert.equal(agents.$ERROR_CODES.RATE_LIMITED, 429);
 const key: OperationKey = {
   subjectId: subject.id,
   agent: "summary",
@@ -144,6 +153,10 @@ const structured = await agents.api.generate({
   context: { projectId: subject.orgId },
   prompt: "hello",
   idempotencyKey: "choice-output",
+  onResult(event) {
+    const saved: "ok" | "retry" = event.output;
+    assert.equal(saved, "ok");
+  },
   output: Output.choice({ options: ["ok", "retry"] }),
 });
 const choice: "ok" | "retry" = structured.output;
@@ -175,3 +188,43 @@ assert.deepEqual(
   page.holds.map(({ id }) => id),
   [result.attemptId],
 );
+
+// A quota denial after reservation must return the entire hold, including its slot.
+const metered = dimahAgent({
+  resolveSubject: () => subject,
+  agents: { support: { model: new MockLanguageModelV4() } },
+  plugins: [
+    usage({
+      ledger: createMemoryLedger(),
+      quote: () => ({
+        hold: 5,
+        budgets: [{ id: "org", limit: 10, maxOpenHolds: 1 }],
+      }),
+      toCredits: () => 1,
+      canReadBudget: () => false,
+    }),
+    rateLimit({
+      store: {
+        async consume(windows) {
+          return windows[0]!.resetAt;
+        },
+      },
+      rules: () => [{ key: "org", limit: 1, windowMs: 60_000 }],
+    }),
+  ],
+});
+await assert.rejects(
+  metered.api.generate({
+    agent: "support",
+    subject,
+    prompt: "hello",
+    idempotencyKey: "limited",
+  }),
+  { code: "RATE_LIMITED", status: 429 },
+);
+const restored = await metered.usage.budget({ id: "org" });
+assert.equal(restored.used, 0);
+assert.equal(restored.openHolds, 0);
+const days = await agents.usage.breakdown({ budgetId: "team", by: "day" });
+assert.equal(days.total.settledCredits, 4);
+assert.ok(days.groups.length >= 1);

@@ -50,6 +50,9 @@ interface HistoryFilters {
   agent?: string;
   /** Exact subject ID recorded at admission. */
   subjectId?: string;
+  /** Configured model and provider at admission. */
+  modelId?: string;
+  provider?: string;
   /** Inclusive admission time. */
   from?: Date;
   /** Exclusive admission time. */
@@ -82,18 +85,28 @@ export interface UsageSummary extends Tokens {
 }
 
 export interface BreakdownInput extends SummaryInput {
-  /** Group retained attempts by agent, subject ID, or chat versus job. */
-  by: "agent" | "subjectId" | "source";
+  /** Time buckets use the UTC admission timestamp. */
+  by:
+    | "agent"
+    | "subjectId"
+    | "source"
+    | "modelId"
+    | "provider"
+    | "hour"
+    | "day"
+    | "month";
 }
 
 export interface UsageGroup extends UsageSummary {
-  /** Exact value of the requested field at admission. */
+  /** Exact admission value or the ISO start of a UTC time bucket. */
   key: string;
 }
 
 export interface UsageBreakdown {
   total: UsageSummary;
-  /** Highest settled credits first, then highest reserved credits, then key. */
+  /** Missing configured model/provider, separate from every real string key. */
+  unattributed?: UsageSummary;
+  /** Chronological for UTC buckets, otherwise highest settled and reserved credits first. */
   groups: UsageGroup[];
 }
 
@@ -113,6 +126,21 @@ export interface HistoryApi {
 
 export type HistoryQuery = Omit<ListHoldsInput, "limit" | "cursor">;
 
+type TimeUnit = "hour" | "day" | "month";
+type Dimension = Exclude<BreakdownInput["by"], TimeUnit> | "createdAt";
+function timeUnit(by?: BreakdownInput["by"]): by is TimeUnit {
+  return by === "hour" || by === "day" || by === "month";
+}
+
+function bucket(value: Date | undefined, unit: TimeUnit) {
+  if (!value) throw usageError("STORE_UNAVAILABLE");
+  const start = new Date(value);
+  start.setUTCMinutes(0, 0, 0);
+  if (unit !== "hour") start.setUTCHours(0);
+  if (unit === "month") start.setUTCDate(1);
+  return start.toISOString();
+}
+
 interface HistoryStore {
   positions(
     input: HistoryQuery,
@@ -123,8 +151,8 @@ interface HistoryStore {
   metrics(
     ids: string[],
     query: HistoryQuery,
-    by?: BreakdownInput["by"],
-  ): Promise<(Metrics & Partial<Record<BreakdownInput["by"], string>>)[]>;
+    by?: Dimension,
+  ): Promise<(Metrics & Partial<Pick<HoldSnapshot, Dimension>>)[]>;
   prune(before: Date, limit: number): Promise<number>;
 }
 
@@ -139,7 +167,7 @@ function date(input: Date): Date {
 }
 
 function filters(
-  { from, to, budgetId, agent, subjectId }: HistoryFilters,
+  { from, to, budgetId, agent, subjectId, modelId, provider }: HistoryFilters,
   status?: HoldStatus,
 ): HistoryQuery {
   if (budgetId !== undefined && !isUsageId(budgetId))
@@ -148,13 +176,30 @@ function filters(
     throw new RangeError("Invalid agent name.");
   if (subjectId !== undefined && !isUsageId(subjectId))
     throw new RangeError("Invalid subject id.");
+  for (const value of [modelId, provider])
+    if (
+      value !== undefined &&
+      (typeof value !== "string" ||
+        !value.isWellFormed() ||
+        value.includes("\0"))
+    )
+      throw new RangeError("Invalid history filter.");
   if (status !== undefined && !statuses.includes(status))
     throw new RangeError("Invalid hold status.");
   const start = from === undefined ? undefined : date(from);
   const end = to === undefined ? undefined : date(to);
   if (start && end && start >= end)
     throw new RangeError("Expected from before to.");
-  return { from: start, to: end, budgetId, agent, subjectId, status };
+  return {
+    from: start,
+    to: end,
+    budgetId,
+    agent,
+    subjectId,
+    status,
+    modelId,
+    provider,
+  };
 }
 
 function batchSize(value: number) {
@@ -243,14 +288,23 @@ export function historyApi(store: HistoryStore): HistoryApi {
       throw new RangeError("Invalid budget id.");
     const total = emptySummary(query.budgetId);
     const groups = new Map<string, UsageGroup>();
-    // Both totals must reflect the same rows even if a hold closes mid-scan.
-    for await (const ids of batches(query, 100)) {
-      for (const row of await store.metrics(ids, query, by)) {
+    let unattributed: UsageSummary | undefined;
+    const dimension = timeUnit(by) ? "createdAt" : by;
+    // Narrow metrics rows allow larger batches than full snapshots. Keep the
+    // ID list under SQLite parameter limits and compute both totals in one pass.
+    for await (const ids of batches(query, 500)) {
+      for (const row of await store.metrics(ids, query, dimension)) {
         addToSummary(total, row);
         if (!by) continue;
-        const key = row[by];
+        const key = timeUnit(by) ? bucket(row.createdAt, by) : row[by];
+        if (key === null && (by === "modelId" || by === "provider")) {
+          unattributed ??= emptySummary(query.budgetId);
+          addToSummary(unattributed, row);
+          continue;
+        }
         if (
-          !isUsageId(key) ||
+          typeof key !== "string" ||
+          ((by === "agent" || by === "subjectId") && !isUsageId(key)) ||
           (by === "source" && key !== "chat" && key !== "job")
         )
           throw usageError("STORE_UNAVAILABLE");
@@ -262,7 +316,7 @@ export function historyApi(store: HistoryStore): HistoryApi {
         addToSummary(group, row);
       }
     }
-    return { total, groups };
+    return { total, groups, unattributed };
   }
 
   return {
@@ -278,7 +332,12 @@ export function historyApi(store: HistoryStore): HistoryApi {
         input.cursor === undefined ? undefined : position(input.cursor);
       const holds: HoldSnapshot[] = [];
       const size =
-        query.budgetId && (query.status || query.agent || query.subjectId)
+        query.budgetId &&
+        (query.status ||
+          query.agent ||
+          query.subjectId ||
+          query.modelId !== undefined ||
+          query.provider !== undefined)
           ? 100
           : limit + 1;
       for await (const ids of batches(query, size, after)) {
@@ -308,16 +367,26 @@ export function historyApi(store: HistoryStore): HistoryApi {
 
     async breakdown(input) {
       const { by } = input;
-      if (by !== "agent" && by !== "subjectId" && by !== "source")
+      if (
+        !timeUnit(by) &&
+        by !== "agent" &&
+        by !== "subjectId" &&
+        by !== "source" &&
+        by !== "provider" &&
+        by !== "modelId"
+      )
         throw new RangeError("Invalid usage grouping.");
-      const { total, groups } = await summarize(input, by);
+      const { total, groups, unattributed } = await summarize(input, by);
       return {
         total,
+        ...(unattributed && { unattributed }),
         groups: [...groups.values()].sort(
-          (a, b) =>
-            b.settledCredits - a.settledCredits ||
-            b.reservedCredits - a.reservedCredits ||
-            (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+          timeUnit(by)
+            ? (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+            : (a, b) =>
+                b.settledCredits - a.settledCredits ||
+                b.reservedCredits - a.reservedCredits ||
+                (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
         ),
       };
     },

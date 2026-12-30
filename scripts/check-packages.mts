@@ -34,7 +34,7 @@ try {
     process.platform === "win32" ? '"%PACK_DIR%"' : '"$PACK_DIR"';
   const packages = JSON.parse(
     execSync(
-      `pnpm --filter @dimah-agent/server --filter @dimah-agent/usage pack --json --pack-destination ${destination}`,
+      `pnpm --filter @dimah-agent/server --filter @dimah-agent/usage --filter @dimah-agent/rate-limit pack --json --pack-destination ${destination}`,
       { encoding: "utf8", env: { ...process.env, PACK_DIR: consumer } },
     ),
   ) as PackedLibrary[];
@@ -47,8 +47,16 @@ try {
 async function checkPackages(packages: PackedLibrary[]) {
   const server = packages.find((pkg) => pkg.name === "@dimah-agent/server");
   const usage = packages.find((pkg) => pkg.name === "@dimah-agent/usage");
-  assert(server && usage, "Both libraries must be packed.");
-  assert.equal(packages.length, 2);
+  const rateLimit = packages.find(
+    (pkg) => pkg.name === "@dimah-agent/rate-limit",
+  );
+  assert(server && usage && rateLimit, "All three libraries must be packed.");
+  assert.equal(rateLimit.version, server.version);
+  assert.equal(
+    rateLimit.manifest.peerDependencies[server.name],
+    server.version,
+  );
+  assert.equal(packages.length, 3);
   assert.equal(usage.version, server.version);
   assert.equal(usage.manifest.peerDependencies[server.name], server.version);
 
@@ -141,9 +149,7 @@ function checkConsumer(packages: PackedLibrary[]) {
     options,
   );
   execFileSync(process.execPath, ["index.ts"], options);
-  console.log(
-    "Checked consumer types and runtime with both installed tarballs",
-  );
+  console.log("Checked consumer types and runtime with all installed tarballs");
 }
 
 // Exercise the built CLI and catch stale relations before shipping the example.

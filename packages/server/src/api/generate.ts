@@ -25,6 +25,10 @@ export type GenerateInput<
   /** Same role as the user message id. A retry with this key does not spend twice. */
   idempotencyKey: string;
   abortSignal?: AbortSignal;
+  /** Save a validated job result in application storage before settlement. */
+  onResult?: (
+    result: Omit<GenerateOutcome<NoInfer<Spec>>, "usage">,
+  ) => void | PromiseLike<void>;
 } & ([Context] extends [undefined]
   ? { context?: undefined }
   : { context: Context }) &
@@ -68,6 +72,8 @@ export function createGenerate<Subject extends AgentSubject, Context>(options: {
       if (options.requiresContext && input.context == null) {
         throw agentError("INVALID_BODY", "The job requires a context.");
       }
+      if (input.onResult !== undefined && typeof input.onResult !== "function")
+        throw agentError("INVALID_BODY", "Expected an onResult callback.");
       const { prompt } = input;
       if (typeof prompt !== "string" && !validJobHistory(prompt)) {
         throw agentError(
@@ -87,6 +93,7 @@ export function createGenerate<Subject extends AgentSubject, Context>(options: {
         trigger: "generate",
         prompt,
         output: input.output,
+        onResult: input.onResult,
         mode: "generate",
       });
     });

@@ -96,12 +96,13 @@ list on every step. Each tool still checks access to the specific order.
 
 ## Packages
 
-Start with the server. If you add the usage plugin, keep both packages on the same version.
+Start with the server. Keep the server and its optional plugins on the same version.
 
 | Package                                                                    | Use it to                                                                         |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | [`@dimah-agent/server`](https://www.npmjs.com/package/@dimah-agent/server) | Stream chat with `agents.handler` or run a job with `agents.api.generate`.        |
 | [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)   | Reserve credits in PostgreSQL or SQLite and prevent duplicate charges on retries. |
+| [`@dimah-agent/rate-limit`](https://agent.dimah.dev/docs/rate-limit)       | Limit requests per time window across chat and jobs with PostgreSQL or SQLite.    |
 
 ## For coding agents
 

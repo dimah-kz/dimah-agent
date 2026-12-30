@@ -396,6 +396,110 @@ describe.each([...testDatabases, { name: "memory", create: undefined }])(
       await withLedger(checkHistory);
     });
 
+    it("groups configured models and UTC periods and bounds cleanup across both states", async () => {
+      expect.hasAssertions();
+      await withLedger(async (ledger) => {
+        const scope = { budgetId: "team" };
+        const turn = (id: string, now: Date) => ({
+          holdId: id,
+          agent: "support",
+          subjectId: "arya",
+          userMessageId: id,
+          operationId: id,
+          trigger: "generate" as const,
+          quote: {
+            hold: 10,
+            budgets: [{ id: "team", limit: 100, maxOpenHolds: 3 }],
+          },
+          now,
+          pendingTtlMs: 60_000,
+        });
+        const first = turn("early", new Date("2000-12-31T23:59:59.999Z"));
+        const second = {
+          ...turn("late", new Date("2001-01-01T00:00:00.000Z")),
+          modelId: "small",
+          provider: "test",
+        };
+        const third = {
+          ...turn("live", new Date()),
+          provider: "test",
+          modelId: "unknown",
+        };
+        await ledger.admit(first);
+        await ledger.admit(second);
+        await ledger.admit(third);
+        await ledger.markLiable(third, 60_000);
+        expect(
+          await ledger.breakdown({ ...scope, by: "modelId" }),
+        ).toMatchObject({
+          groups: [
+            { key: "small", reservedCredits: 10 },
+            { key: "unknown", reservedCredits: 10 },
+          ],
+          unattributed: { reservedCredits: 10 },
+          total: { reservedCredits: 30 },
+        });
+        expect(
+          await ledger.breakdown({ ...scope, by: "provider" }),
+        ).toMatchObject({
+          groups: [{ key: "test", reservedCredits: 20 }],
+          unattributed: { reservedCredits: 10 },
+        });
+        expect(
+          await ledger.summary({
+            ...scope,
+            provider: "test",
+            modelId: "small",
+          }),
+        ).toMatchObject({ reservedCredits: 10 });
+        expect(
+          (await ledger.listHolds({ ...scope, modelId: "small" })).holds.map(
+            (row) => row.id,
+          ),
+        ).toEqual(["late"]);
+        for (const [by, start] of [
+          ["hour", "2000-12-31T23:00:00.000Z"],
+          ["day", "2000-12-31T00:00:00.000Z"],
+          ["month", "2000-12-01T00:00:00.000Z"],
+        ] as const) {
+          const report = await ledger.breakdown({
+            ...scope,
+            by,
+            to: new Date("2001-01-01T00:00:00.001Z"),
+          });
+          expect(report.groups.map((g) => g.key)).toEqual([
+            start,
+            second.now.toISOString(),
+          ]);
+          expect(report.total.reservedCredits).toBe(20);
+        }
+        const now = new Date(Date.now() + 120_000);
+        expect(await ledger.releaseExpired(now, 1)).toEqual({
+          released: 1,
+          kept: 0,
+        });
+        expect((await ledger.getHold({ id: "early" }))?.status).toBe(
+          "released",
+        );
+        expect(await ledger.budget("team")).toMatchObject({
+          openHolds: 2,
+          used: 20,
+        });
+        expect(await ledger.releaseExpired(now, 2)).toEqual({
+          released: 1,
+          kept: 1,
+        });
+        expect(await ledger.budget("team")).toMatchObject({
+          openHolds: 0,
+          used: 10,
+        });
+        expect(await ledger.releaseExpired(now, 1)).toEqual({
+          released: 0,
+          kept: 0,
+        });
+      });
+    });
+
     it("filters a shared budget by exact subject, agent and admission time", async () => {
       expect.hasAssertions();
       await withLedger(checkFilters);

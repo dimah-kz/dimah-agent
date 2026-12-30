@@ -16,7 +16,7 @@
   "scripts": {
     "build": "turbo run build",
     "check-docs": "node ./scripts/check-docs.mts",
-    "check-packages": "turbo run build --filter=@dimah-agent/server --filter=@dimah-agent/usage && node ./scripts/check-packages.mts",
+    "check-packages": "turbo run build --filter=@dimah-agent/server --filter=@dimah-agent/usage --filter=@dimah-agent/rate-limit && node ./scripts/check-packages.mts",
     "check-types": "tsc --noEmit && turbo run check-types",
     "format": "prettier --write --cache .",
     "format:check": "prettier --check --cache .",

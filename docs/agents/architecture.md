@@ -90,22 +90,24 @@ export const GET = agents.handler;
 
 ## Packages
 
-Two packages are the product. Create both when implementation starts. Do not create an empty package for a later row.
+Both plugins depend on the server. They can run independently or together.
 
 ```
 @dimah-agent/server
         ↑
 @dimah-agent/usage   (peer: server — the usage() plugin)
+@dimah-agent/rate-limit (peer: server — the rateLimit() plugin)
 ```
 
-| Package               | Owns                                                                              | Created |
-| --------------------- | --------------------------------------------------------------------------------- | ------- |
-| `@dimah-agent/server` | `dimahAgent`, `handler`, `api.generate`, agents, tool allow-list, the plugin host | First   |
-| `@dimah-agent/usage`  | `usage()`, the ledger, the FumaDB schema, budget reads, release of expired holds  | First   |
-| `@dimah-agent/react`  | A browser surface `useChat` cannot cover                                          | Later   |
-| `@dimah-agent/cli`    | A starter worth maintaining                                                       | Later   |
-| Framework adapters    | A framework that cannot mount the `Response` from `handler`                       | Later   |
-| Another plugin        | A repeated job that does not fit `connect`, `policy`, or `toCredits`              | Later   |
+| Package                   | Owns                                                                              | Created |
+| ------------------------- | --------------------------------------------------------------------------------- | ------- |
+| `@dimah-agent/server`     | `dimahAgent`, `handler`, `api.generate`, agents, tool allow-list, the plugin host | First   |
+| `@dimah-agent/usage`      | `usage()`, the ledger, the FumaDB schema, budget reads, release of expired holds  | First   |
+| `@dimah-agent/rate-limit` | `rateLimit()`, shared request windows and the optional Kysely adapter             | Third   |
+| `@dimah-agent/react`      | A browser surface `useChat` cannot cover                                          | Later   |
+| `@dimah-agent/cli`        | A starter worth maintaining                                                       | Later   |
+| Framework adapters        | A framework that cannot mount the `Response` from `handler`                       | Later   |
+| Another plugin            | A repeated job that does not fit `connect`, `policy`, or `toCredits`              | Later   |
 
 No `@dimah-agent/core` until a browser client and the server must share a protocol. No unscoped `dimah-agent` package. The workspace root stays private and is named `dimah-agent-workspace`, so it does not collide with a package name. pnpm cannot have two workspace packages with one name.
 
@@ -190,7 +192,7 @@ Build in this order. Do not start a later row while the row above does not work.
 3. Another plugin, when a job repeats and does not fit `connect`, `policy`, or `toCredits`.
 4. React, a CLI, or framework adapters, when the trigger in the package table is true.
 
-## Open
+## Implemented decisions
 
 ### Open holds per budget
 
@@ -209,7 +211,7 @@ Build in this order. Do not start a later row while the row above does not work.
 - When a worker loses the result of a turn, `agents.usage.getOperation` looks up the open or settled attempt by subject ID, agent, trigger and operation ID. A released attempt leaves the key free. A different operation on the same message has its own key.
 - Read live holds before compact replay keys, just as admission does. Return the attempt ID and status even after pruning. Keep lookup server-only and advisory. Admission still enforces retries atomically.
 
-### Decisions for 0.1.0
+### Access and pricing for 0.1.0
 
 - Both entry points call the optional per-agent `authorize` after input validation and before history preparation, admission and tool setup. Only `true` admits a caller when the check is present. Denial is `403 AGENT_FORBIDDEN`. The app owns the rule.
 - `prepareStep` can narrow the agent's per-step output ceiling. Model changes preserve that ceiling.
@@ -241,3 +243,12 @@ Build in this order. Do not start a later row while the row above does not work.
 - Delegate HTTP dispatch, query and body parsing, validation, context and responses to better-call. Keep the byte cap before body parsing and the chat body's `disableBody` setting.
 - Keep rou3 on the same compatible line as better-call. Use it for plugin POST overlap checks and method lookup until [better-call#266](https://github.com/better-auth/better-call/issues/266) provides that API. The lookup must never execute handlers or read the request body.
 - Derive parameter types from better-call's `InferParam`. Normalize named modifiers for inference only until [better-call#267](https://github.com/better-auth/better-call/issues/267) is resolved. Leave registered patterns intact.
+
+## Open
+
+### Turn reliability and controls
+
+- Complete all admission checks before one exclusive commitAdmission hook marks a reservation liable. Never detach a write from cleanup. A timed-out connection can only close, never reach policy or the SDK. Keep the existing SDK timeout separate from the optional setup deadline.
+- Jobs may save a validated result in app storage before settlement. Saving cannot waive the charge. The app reads results by operation identity and checks getOperation on retry. Never save generated content in usage.
+- Request frequency is independent of credit cost and concurrency. The same user and organization limits apply to chat and jobs even without a ledger. A separate rate-limit plugin checks all windows atomically using the app's Kysely database, with a test-only memory store. Keep the server database-free and the usage schema unchanged.
+- Limit expiry work across both states. Report retained usage by configured model, provider or UTC admission bucket without guessing per-step prices. Preserve missing fields and exact admission identity.

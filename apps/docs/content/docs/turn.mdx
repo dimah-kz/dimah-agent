@@ -37,7 +37,7 @@ the request in this order.
 4. **Select tools.** `connect` loads the tools. [`policy`](/docs/tools)
    might allow `lookupOrder` and leave out `issueRefund` for this customer.
 5. **Start generation.** The server runs `beforeProvider` on each plugin.
-   The usage plugin marks the reservation [`liable`](/docs/usage/holds#hold-states)
+   After all checks pass, the usage plugin uses `commitAdmission` to mark the reservation [`liable`](/docs/usage/holds#hold-states)
    because a model call or approved tool execution can now begin.
 
 ## During generation

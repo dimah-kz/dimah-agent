@@ -102,5 +102,7 @@ jobs:
           version=$(jq -er .version packages/server/package.json)
           test "$version" != "0.0.0"
           test "$version" = "$(jq -er .version packages/usage/package.json)"
+          test "$version" = "$(jq -er .version packages/rate-limit/package.json)"
+          test "$version" = "$(jq -er '.peerDependencies["@dimah-agent/server"]' packages/rate-limit/package.json)"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           pnpm tegami ci

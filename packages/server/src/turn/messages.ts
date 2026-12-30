@@ -25,6 +25,7 @@ interface ChatInput<Subject, Context> {
   context: Context;
   agent: string;
   request: Request;
+  abortSignal: AbortSignal;
   trigger: Exclude<TurnTrigger, "generate">;
 }
 

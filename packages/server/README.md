@@ -122,6 +122,7 @@ enforces that choice on every model step.
 | Use a customer's credentials for remote tools | [MCP connections](https://agent.dimah.dev/docs/mcp)                                  |
 | Verify approval before issuing a refund       | [Tool continuations](https://agent.dimah.dev/docs/chat-history#continue-a-tool-call) |
 | Limit tokens, steps, and run time             | [Agent options](https://agent.dimah.dev/docs/agents#agent-options)                   |
+| Limit requests per user or team               | [`@dimah-agent/rate-limit`](https://agent.dimah.dev/docs/rate-limit)                 |
 | Share a credit limit across chat and jobs     | [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)             |
 
 ## Trace a failed request
