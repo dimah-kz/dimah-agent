@@ -1,16 +1,16 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Choose tools by turn and stop before another paid step\n\nUse `source` and `trigger` in `connect` and `policy` to give the same agent different tools in chat and jobs. Both callbacks receive the final operation ID, user message ID and attempt ID.\n\n- **Testing.** Import `createTestAgent` from `@dimah-agent/server/testing` to exercise the HTTP handler and job API with a local model.\n- **Costs.** Set `usage({ stopWhen, ... })` to check estimated spend between steps. Opting in can call `toCredits` multiple times, so keep pricing free of side effects. Final settlement still covers the full reported usage.\n- **Plugins.** Return `true` from `hooks.stopWhen` to stop the SDK loop after a completed step.\n- **Reports.** The SQL adapters can aggregate retained usage in the database with the existing tables. For Prisma on PostgreSQL, pass the client’s schema as `reportSchema` to opt in.\n\n#### Breaking changes\n\n- **Callback fixtures.** Supply `source`, `trigger`, `attemptId`, `operationId` and `userMessageId` when constructing `connect` or `policy` inputs by hand. Setup callbacks now type the shared turn fields as read-only.\n"
-    filename: 2026-12-30-control-tools-and-step-costs.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Limit tool executions and see why a turn ended\n\n`policy` accepts `maxToolCalls` and `toolLimits` to cap server tool executions across a turn, including parallel calls and approved tools.\n\n- **Turn details.** Jobs, `onResult` and `chat.onEnd` report the step count, finish reason, SDK loop outcome and matching stop conditions.\n- **Usage isolation.** Changes to token counts in step callbacks or settlement observers leave other plugins' charges and job usage intact.\n- **Hold accuracy.** `summary` and `breakdown` report excess charges above individual holds and credits kept at liable expiry on the existing schema.\n"
+    filename: 2026-12-30-turn-outcomes.md
     v: 0.0.0
 core:packages:
   - id: npm:@dimah-agent/rate-limit
     updated: true
   - changelogIds:
-      - 2026-12-30-control-tools-and-step-costs.md
+      - 2026-12-30-turn-outcomes.md
     id: npm:@dimah-agent/server
     updated: true
   - changelogIds:
-      - 2026-12-30-control-tools-and-step-costs.md
+      - 2026-12-30-turn-outcomes.md
     id: npm:@dimah-agent/usage
     updated: true
 npm:packages:

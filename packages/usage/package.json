@@ -1,6 +1,6 @@
 {
   "name": "@dimah-agent/usage",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Credit limits for dimah-agent. Reserve credits in PostgreSQL or SQLite and calculate charges from AI SDK token usage.",
   "keywords": [
     "ai-sdk",
@@ -102,7 +102,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@dimah-agent/server": "0.6.0",
+    "@dimah-agent/server": "0.7.0",
     "@prisma/client": "^6.0.0 || ^7.0.0",
     "drizzle-orm": ">=1.0.0-rc.5 <2.0.0",
     "kysely": "^0.29.8"
