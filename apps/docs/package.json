@@ -32,6 +32,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@dimah-agent/rate-limit": "workspace:*",
     "@dimah-agent/server": "workspace:*",
     "@dimah-agent/usage": "workspace:*",
     "@tailwindcss/postcss": "catalog:",

@@ -108,15 +108,16 @@ const page = await agents.usage.listHolds({
 the higher attempt ID comes first. To fetch the next page, send
 `page.nextCursor` as `cursor` with the same filters. Stop when it's `null`.
 
-| Option       | Meaning                                                                                    |
-| ------------ | ------------------------------------------------------------------------------------------ |
-| `budgetId`   | Include holds linked to this budget. Omit for all budgets.                                 |
-| `agent`      | Match the agent name recorded when the turn started.                                       |
-| `subjectId`  | Match the subject's `id` from chat or a background job.                                    |
-| `status`     | Filter by `pending`, `liable`, `settled`, or `released`.                                   |
-| `from`, `to` | Filter by creation time. Pass `Date` values. The start is inclusive and the end exclusive. |
-| `limit`      | Page size from 1 to 100. Defaults to 50.                                                   |
-| `cursor`     | Continue from the previous page.                                                           |
+| Option                | Meaning                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `budgetId`            | Include holds linked to this budget. Omit for all budgets.                                 |
+| `agent`               | Match the agent name recorded when the turn started.                                       |
+| `subjectId`           | Match the subject's `id` from chat or a background job.                                    |
+| `status`              | Filter by `pending`, `liable`, `settled`, or `released`.                                   |
+| `modelId`, `provider` | Match exact configured values at admission.                                                |
+| `from`, `to`          | Filter by creation time. Pass `Date` values. The start is inclusive and the end exclusive. |
+| `limit`               | Page size from 1 to 100. Defaults to 50.                                                   |
+| `cursor`              | Continue from the previous page.                                                           |
 
 ## Summarize a budget
 
@@ -184,11 +185,13 @@ const topMembers = groups.slice(0, 5).map((group) => ({
 Pass the same filters as [`summary`](#summarize-a-budget) and choose one
 field for `by`.
 
-| `by`          | `group.key`                            |
-| ------------- | -------------------------------------- |
-| `"agent"`     | The registered agent name.             |
-| `"subjectId"` | The subject ID recorded at admission.  |
-| `"source"`    | `"chat"` for chat or `"job"` for jobs. |
+| `by`                         | `group.key`                                            |
+| ---------------------------- | ------------------------------------------------------ |
+| `"agent"`                    | The registered agent name.                             |
+| `"subjectId"`                | The subject ID recorded at admission.                  |
+| `"modelId"`, `"provider"`    | Configured model or provider at admission.             |
+| `"hour"`, `"day"`, `"month"` | Start of the UTC admission period as an ISO timestamp. |
+| `"source"`                   | `"chat"` for chat or `"job"` for jobs.                 |
 
 `total` and every group have the same fields as [`summary`](#summarize-a-budget).
 The plugin calculates them in one pass over the same attempts. Groups
@@ -199,6 +202,30 @@ The report returns every matching group. An empty window gives you
 an empty array and a zero total with `null` token counts. For large
 teams, use `from` and `to` to narrow the scan. The server keeps one
 summary in memory per distinct key.
+
+## Compare days and models
+
+```ts
+const days = await agents.usage.breakdown({
+  budgetId,
+  by: "day",
+  modelId: "support-small",
+  from: new Date("2026-12-01T00:00:00Z"),
+  to: new Date("2027-01-01T00:00:00Z"),
+});
+const models = await agents.usage.breakdown({ budgetId, by: "modelId" });
+```
+
+Time groups override the spending order. They run from oldest to newest
+and omit periods with no attempts. A partial period keeps its UTC start
+as the key. Only matching attempts contribute to the total.
+
+Model and provider groups describe the agent configuration at admission.
+If `prepareStep` switches models, the whole charge still belongs to the
+configured model. When the selected value is missing, its counts and
+credits appear in `unattributed` and in `total`. This preserves every
+real model name as a distinct key. The same filters work on `summary`
+and `listHolds`.
 
 ## Prune closed attempts
 

@@ -19,6 +19,7 @@ export const SERVER_ERROR_STATUS = {
   TURN_ABORTED: 408,
   CONFIGURATION_ERROR: 500,
   SETTLEMENT_FAILED: 500,
+  RESULT_SAVE_FAILED: 500,
   INTERNAL_ERROR: 500,
 } as const;
 
@@ -29,18 +30,24 @@ export class AgentError extends Error {
   readonly status: number;
   readonly attemptId?: string;
   readonly retryable: boolean;
+  readonly retryAfterSeconds?: number;
 
   constructor(
     code: string,
     status: number,
     message?: string,
-    options?: ErrorOptions & { attemptId?: string; retryable?: boolean },
+    options?: ErrorOptions & {
+      attemptId?: string;
+      retryable?: boolean;
+      retryAfterSeconds?: number;
+    },
   ) {
     super(message ?? code, options);
     this.name = "AgentError";
     this.code = code;
     this.status = status;
     this.attemptId = options?.attemptId;
+    this.retryAfterSeconds = options?.retryAfterSeconds;
     this.retryable =
       options?.retryable ??
       (status === 503 || status === 502 || status === 504);
@@ -62,8 +69,15 @@ export function errorResponse(error: AgentError): Response {
       message: error.message,
       attemptId: error.attemptId,
       retryable: error.retryable,
+      retryAfterSeconds: error.retryAfterSeconds,
     },
-    { status: error.status },
+    {
+      status: error.status,
+      headers:
+        error.retryAfterSeconds !== undefined
+          ? { "Retry-After": String(error.retryAfterSeconds) }
+          : undefined,
+    },
   );
 }
 

@@ -57,6 +57,8 @@ Use Node.js 24+ with \`@dimah-agent/server\` and \`ai@^7.1.15\`. The AI SDK runs
 - For chat, mount \`agents.handler\` for POST and point \`DefaultChatTransport\` at \`/api/agent/:agent\`. Read the session in \`resolveSubject\`. Verify history and pending approvals in \`prepareMessages\`.
 - For jobs, call \`agents.api.generate\` with a trusted \`subject\`, the configured \`context\` if required, a prompt, and a stable \`idempotencyKey\`.
 - Use \`authorize\` for access to an agent. Load tools in \`connect\` and return allowed names in \`policy\`. The default allows no tools. Check access to individual records inside each tool.
+- Use \`setupTimeoutMs\` for setup and \`timeoutMs\` for generation. Save validated job results with \`onResult\` before settlement.
+- For fixed request windows, install \`@dimah-agent/rate-limit\` and respect \`Retry-After\`.
 - For credit limits, install \`@dimah-agent/usage\` at the same version as the server. Configure \`quote\`, \`toCredits\`, and \`canReadBudget\`. Schedule \`agents.usage.releaseExpired()\`.
 - Retry a submit with the last user message ID, a regeneration or verified continuation with its operation ID, and a job with its job key. Only the usage plugin tracks duplicates. Save generated text in the app.
 - Branch on error \`code\` and trace failures with \`attemptId\`. Monitor \`onError\` for failures after streaming begins.
@@ -68,6 +70,7 @@ export function llmFileLists(origin = getSiteUrl().origin): string {
 
 - [@dimah-agent/server](${npmPackageUrls[0]}) — named agents, chat, jobs, tool permissions, and plugins
 - [@dimah-agent/usage](${npmPackageUrls[1]}) — credit reservations, pricing, database adapters, and usage history
+- [@dimah-agent/rate-limit](${npmPackageUrls[2]}) — request windows shared across chat and jobs
 
 ## Resources
 

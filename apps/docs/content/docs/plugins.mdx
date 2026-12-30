@@ -87,18 +87,24 @@ const metrics = {
 } satisfies AgentPlugin;
 ```
 
-| Hook             | When it runs                                            |
-| ---------------- | ------------------------------------------------------- |
-| `admit`          | Before tool setup. Throw `agentError` to deny the turn. |
-| `beforeProvider` | After tool checks, just before the AI SDK runs.         |
-| `settle`         | On success or when interrupted work has reported usage. |
-| `release`        | Setup stopped before any model call or tool execution.  |
-| `abandon`        | Work started and stopped without a usage report.        |
+| Hook              | When it runs                                                         |
+| ----------------- | -------------------------------------------------------------------- |
+| `admit`           | Before tool setup. Throw `agentError` to deny the turn.              |
+| `beforeProvider`  | After tool checks, just before the AI SDK runs.                      |
+| `commitAdmission` | One final write after all checks. The usage plugin claims this hook. |
+| `settle`          | On success or when interrupted work has reported usage.              |
+| `release`         | Setup stopped before any model call or tool execution.               |
+| `abandon`         | Work started and stopped without a usage report.                     |
 
 The server calls `admit`, `beforeProvider`, and `settle` in installation
 order. It calls `release` and `abandon` in reverse order. If a plugin
 denies admission, only earlier plugins receive `release`. A failure during
 `settle`, `release`, or `abandon` still lets the other hooks run.
+
+Only one installed plugin can implement `commitAdmission`. The server
+rejects multiple owners at setup. Use `beforeProvider` for checks that
+can still deny a request. A [rate limit](/docs/rate-limit) consumes its
+window during `admit` and works with or without the usage plugin.
 
 ### Hook inputs
 
@@ -112,6 +118,7 @@ Each hook receives a read-only `TurnContext`. The public types
 | `source`, `trigger`, `request`              | How the turn started. Only chat has an HTTP request.                                                      |
 | `userMessageId`, `operationId`, `attemptId` | The original message, [operation](/docs/usage/holds#retry-or-start-a-new-operation), and current attempt. |
 | `modelId`, `provider`                       | The configured model and provider, when known.                                                            |
+| `abortSignal`                               | Cancellation during setup. Always finish cleanup even if it fires.                                        |
 | `usage`, `steps`                            | Totals and ordered [step details](/docs/usage/quote#price-different-models-in-one-turn) on `settle` only. |
 
 ## Endpoints

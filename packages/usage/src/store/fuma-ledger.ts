@@ -1,13 +1,9 @@
+import { compareIds, byExpiry } from "./expiry";
 import { UniqueConstraintError } from "fumadb";
 import { increment } from "fumadb/query";
 import { isAgentError } from "@dimah-agent/server";
 import { fumaHistory } from "./fuma-history";
-import {
-  asNumber,
-  checkOpenHolds,
-  MAX_OPEN_HOLDS,
-  usageError,
-} from "./credits";
+import { asNumber, checkCapacity, MAX_OPEN_HOLDS, usageError } from "./credits";
 import {
   USAGE_SCHEMA_VERSION,
   currentOrm,
@@ -184,20 +180,25 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
       });
     },
 
-    releaseExpired(now) {
+    releaseExpired(now, limit = Number.POSITIVE_INFINITY) {
       return withStore(async (db) => {
         let released = 0;
         let kept = 0;
-        // Closed rows leave the result set. An offset would skip the next batch.
-        for (const status of ["pending", "liable"] as const) {
-          for (;;) {
-            const expired = await db.findMany("usageHold", {
+        let remaining = limit;
+        // Two indexed scans keep a single oldest-first work budget across states.
+        // Count lost races as work. Only successful closes count in the result.
+        while (remaining > 0) {
+          const size = Math.min(EXPIRY_BATCH_SIZE, remaining);
+          const candidates = [];
+          for (const status of ["pending", "liable"] as const) {
+            const rows = await db.findMany("usageHold", {
               select: [
                 "id",
                 "subjectId",
                 "agent",
                 "userMessageId",
                 "reservedCredits",
+                "expiresAt",
               ],
               where: (b) =>
                 b.and(
@@ -205,27 +206,31 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
                   b("expiresAt", "<=", now),
                   b("active", "=", true),
                 ),
+              // Prisma uses a single ordering field here. Break ties within the batch.
               orderBy: ["expiresAt", "asc"],
-              limit: EXPIRY_BATCH_SIZE,
+              limit: size,
             });
-            for (const hold of expired) {
-              const changed = await db.transaction((tx) =>
-                closeHold(
-                  tx,
-                  { ...hold, holdId: hold.id },
-                  {
-                    reason: "expired",
-                    now,
-                    status,
-                    credits: status === "liable" ? hold.reservedCredits : null,
-                  },
-                ),
-              );
-              if (status === "pending") released += changed;
-              else kept += changed;
-            }
-            if (expired.length < EXPIRY_BATCH_SIZE) break;
+            for (const row of rows) candidates.push({ ...row, status });
           }
+          for (const hold of candidates.sort(byExpiry).slice(0, size)) {
+            remaining--;
+            const changed = await db.transaction((tx) =>
+              closeHold(
+                tx,
+                { ...hold, holdId: hold.id },
+                {
+                  reason: "expired",
+                  now,
+                  status: hold.status,
+                  credits:
+                    hold.status === "liable" ? hold.reservedCredits : null,
+                },
+              ),
+            );
+            if (hold.status === "pending") released += changed;
+            else kept += changed;
+          }
+          if (candidates.length < size) break;
         }
         return { released, kept };
       });
@@ -334,13 +339,13 @@ async function reserveBudget(
     return;
   }
 
-  function checkCapacity(row: { usedCredits: bigint; openHolds: number }) {
-    if (asNumber(row.usedCredits) > limit - hold) {
-      throw usageError("QUOTA_EXCEEDED", "Not enough credit for this turn.");
-    }
-    checkOpenHolds(row.openHolds, maxOpenHolds);
-  }
-  checkCapacity(existing);
+  checkCapacity(
+    asNumber(existing.usedCredits),
+    hold,
+    limit,
+    existing.openHolds,
+    maxOpenHolds,
+  );
   // Another transaction can take the last credit or slot after the read.
   // Enforce both limits on the write, before incrementing either counter.
   const { count } = await tx.updateMany("usageBudget", {
@@ -365,13 +370,15 @@ async function reserveBudget(
   const current = await tx.findFirst("usageBudget", {
     where: (b) => b("id", "=", id),
   });
-  if (current) checkCapacity(current);
+  if (current)
+    checkCapacity(
+      asNumber(current.usedCredits),
+      hold,
+      limit,
+      current.openHolds,
+      maxOpenHolds,
+    );
   throw usageError("STORE_UNAVAILABLE", "The budget changed during admission.");
-}
-
-// Always take budget locks in the same order, independent of process locale.
-function compareIds(a: string, b: string) {
-  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 type Outcome =

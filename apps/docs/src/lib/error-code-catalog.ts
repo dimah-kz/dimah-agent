@@ -3,15 +3,21 @@
  * the Markdown twin of a page. Keep this file free of JSX and of the `@/`
  * alias.
  */
+import { RATE_LIMIT_ERROR_STATUS } from "@dimah-agent/rate-limit";
 import { SERVER_ERROR_STATUS, type ServerErrorCode } from "@dimah-agent/server";
 import { USAGE_ERROR_STATUS, type UsageErrorCode } from "@dimah-agent/usage";
 
-type ErrorCode = ServerErrorCode | UsageErrorCode;
+type ErrorCode =
+  ServerErrorCode | UsageErrorCode | keyof typeof RATE_LIMIT_ERROR_STATUS;
 
-const STATUS = { ...SERVER_ERROR_STATUS, ...USAGE_ERROR_STATUS };
+const STATUS = {
+  ...SERVER_ERROR_STATUS,
+  ...USAGE_ERROR_STATUS,
+  ...RATE_LIMIT_ERROR_STATUS,
+};
 
 /**
- * When each code is raised. Typed against both catalogs, so adding or
+ * When each code is raised. Typed against the catalogs, so adding or
  * removing a code fails `check-types` until this list follows.
  */
 export const WHEN = {
@@ -38,6 +44,12 @@ export const WHEN = {
   CONFIGURATION_ERROR:
     "Check the model, context resolver, authorization, message and step preparation, and tool policy.",
   SETTLEMENT_FAILED: "A settlement hook failed after generation.",
+  RESULT_SAVE_FAILED:
+    "The job's onResult callback failed. Check the original attempt before retrying.",
+  RATE_LIMITED:
+    "A request window is full. Wait for Retry-After before trying again.",
+  RATE_LIMIT_STORE_UNAVAILABLE:
+    "The rate limit store could not check the request.",
   INTERNAL_ERROR: "An unexpected error occurred while processing the request.",
   QUOTA_EXCEEDED: "A budget cannot cover the full hold.",
   TOO_MANY_OPEN_HOLDS:
@@ -54,9 +66,9 @@ export const WHEN = {
 
 export type ErrorCodeTableProps = {
   /**
-   * Only server codes, or only usage-plugin codes. Omit for every code.
+   * Only codes from the selected package. Omit for every code.
    */
-  raisedBy?: "server" | "usage";
+  raisedBy?: "server" | "usage" | "rate-limit";
 };
 
 export function catalogEntries(raisedBy: ErrorCodeTableProps["raisedBy"]) {
@@ -64,6 +76,7 @@ export function catalogEntries(raisedBy: ErrorCodeTableProps["raisedBy"]) {
   return codes
     .filter((code) => {
       if (raisedBy === "server") return code in SERVER_ERROR_STATUS;
+      if (raisedBy === "rate-limit") return code in RATE_LIMIT_ERROR_STATUS;
       if (raisedBy === "usage") return code in USAGE_ERROR_STATUS;
       return true;
     })

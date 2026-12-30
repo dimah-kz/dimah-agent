@@ -2,9 +2,9 @@
 
 Published libraries.
 
-The packages are `@dimah-agent/server` and `@dimah-agent/usage`. The workspace root is named `dimah-agent-workspace` and stays private. Do not publish an unscoped `dimah-agent` package. pnpm rejects two workspace packages with the same name.
+The packages are `@dimah-agent/server`, `@dimah-agent/usage` and `@dimah-agent/rate-limit`. The workspace root is named `dimah-agent-workspace` and stays private. Do not publish an unscoped `dimah-agent` package. pnpm rejects two workspace packages with the same name.
 
-Read [docs/agents/architecture.md](../docs/agents/architecture.md) before adding either package. Server does not import the usage plugin. Usage peers on server. Do not add React, a CLI, or a `core` package until that file says the trigger is met.
+Read [docs/agents/architecture.md](../docs/agents/architecture.md) before adding a package. Server does not import the usage plugin. Usage peers on server. Do not add React, a CLI, or a `core` package until that file says the trigger is met.
 
 Source layout follows the same split as dimah-s3, sized to this library:
 
@@ -28,6 +28,8 @@ Source layout follows the same split as dimah-s3, sized to this library:
 | `src/schema/`                                    | The FumaDB schema.                                 |
 | `src/adapters/`                                  | Drizzle, Prisma, and Kysely adapters.              |
 | `src/fuma-db.ts`, `src/migrate.ts`, `src/cli.ts` | Client, migrate, and the schema CLI.               |
+
+`@dimah-agent/rate-limit` owns the request window rules and its optional Kysely adapter. Its `/testing` entry supplies a process-local store. The plugin works without `usage()`.
 
 A package, once added, uses:
 

@@ -69,6 +69,8 @@ jobs:
             exit 1
           fi
           test "$version" = "$(jq -er .version packages/usage/package.json)"
+          test "$version" = "$(jq -er .version packages/rate-limit/package.json)"
+          test "$version" = "$(jq -er '.peerDependencies["@dimah-agent/server"]' packages/rate-limit/package.json)"
           test "$version" = "$(jq -er '.peerDependencies["@dimah-agent/server"]' packages/usage/package.json)"
 
       - name: Validate release plan

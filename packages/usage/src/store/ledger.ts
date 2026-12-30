@@ -77,7 +77,10 @@ export interface UsageLedger {
   abandon(input: TurnKey): Promise<void>;
   getOperation(input: OperationKey): Promise<OperationSnapshot | null>;
   budget(id: string): Promise<BudgetSnapshot>;
-  releaseExpired(now: Date): Promise<{ released: number; kept: number }>;
+  releaseExpired(
+    now: Date,
+    limit?: number,
+  ): Promise<{ released: number; kept: number }>;
 }
 
 /** Only bundled stores implement both contracts. */

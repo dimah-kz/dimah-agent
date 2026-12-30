@@ -880,6 +880,8 @@ describe("turn controls and reporting", () => {
 
   it.each([
     { maxOutputTokens: 0 },
+    { setupTimeoutMs: 0 },
+    { setupTimeoutMs: 2 ** 31 },
     { timeoutMs: 1.1 },
     { timeoutMs: 2 ** 31 },
     { maxSteps: NaN },

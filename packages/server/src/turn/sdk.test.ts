@@ -77,6 +77,46 @@ describe("SDK job output", () => {
     expect(await agents.api.generate(job)).not.toHaveProperty("output");
   });
 
+  it("saves only validated, typed results before billing", async () => {
+    const { agents, settle } = setup('{"answer":42}');
+    const save = vi.fn();
+    const result = await agents.api.generate({
+      ...job,
+      output,
+      async onResult(event) {
+        expectTypeOf(event.output.answer).toBeNumber();
+        expect(settle).not.toHaveBeenCalled();
+        save(event);
+      },
+    });
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      attemptId: result.attemptId,
+      text: result.text,
+      output: result.output,
+    });
+    expect(settle).toHaveBeenCalledTimes(1);
+    const invalid = setup('{"answer":false}');
+    await expect(
+      invalid.agents.api.generate({ ...job, output, onResult: save }),
+    ).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(invalid.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects multiple final admission owners at setup", () => {
+    const hooks = { commitAdmission: vi.fn() };
+    expect(() =>
+      dimahAgent({
+        resolveSubject: () => subject,
+        agents: { support: { model: "model" } },
+        plugins: [
+          { id: "one", hooks },
+          { id: "two", hooks },
+        ],
+      }),
+    ).toThrow("Only one plugin");
+  });
+
   it("settles reported usage once when a paid answer fails schema validation", async () => {
     const { agents, settle } = setup('{"answer":"private"}');
     await expect(agents.api.generate({ ...job, output })).rejects.toMatchObject(

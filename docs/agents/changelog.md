@@ -2,7 +2,7 @@
 
 Prose rules for `.tegami/*.md`. Version lines and the publish lock stay in [release.md](./release.md). File format: [Tegami changelogs](https://tegami.fuma-nama.dev/changelog).
 
-Add a changelog when `@dimah-agent/server` or `@dimah-agent/usage` changes behavior, public API, or build output. Do not add a changelog for workspace, tooling, or docs-only changes.
+Add a changelog when `@dimah-agent/server`, `@dimah-agent/usage` or `@dimah-agent/rate-limit` changes behavior, public API, or build output. Do not add a changelog for workspace, tooling, or docs-only changes.
 
 ## Reader
 

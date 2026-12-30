@@ -1,4 +1,5 @@
-import { asNumber, checkOpenHolds, usageError } from "./credits";
+import { compareIds, byExpiry } from "./expiry";
+import { asNumber, checkCapacity, usageError } from "./credits";
 import { historyApi, tokenFields, type HoldSnapshot } from "./history";
 import {
   messageKey,
@@ -66,7 +67,7 @@ export function createMemoryLedger(): UsageStore {
   return {
     ...historyApi({
       async positions(
-        { status, budgetId, agent, subjectId, from, to },
+        { status, budgetId, agent, subjectId, modelId, provider, from, to },
         after,
         limit,
       ) {
@@ -76,6 +77,8 @@ export function createMemoryLedger(): UsageStore {
               (!status || row.status === status) &&
               (agent === undefined || row.agent === agent) &&
               (subjectId === undefined || row.subjectId === subjectId) &&
+              (modelId === undefined || row.modelId === modelId) &&
+              (provider === undefined || row.provider === provider) &&
               (!budgetId || row.budgets.some(({ id }) => id === budgetId)) &&
               (!from || row.createdAt >= from) &&
               (!to || row.createdAt < to) &&
@@ -133,18 +136,12 @@ export function createMemoryLedger(): UsageStore {
       }
 
       const { hold, budgets: limits, metadata, pricingVersion } = input.quote;
-      const ordered = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
+      const ordered = [...limits].sort((a, b) => compareIds(a.id, b.id));
       const updates = ordered.map(({ id, limit, maxOpenHolds }) => {
         const current = budgets.get(id);
         const used = current?.used ?? 0;
-        if (used > limit - hold) {
-          throw usageError(
-            "QUOTA_EXCEEDED",
-            "Not enough credit for this turn.",
-          );
-        }
         const openHolds = current?.openHolds ?? 0;
-        checkOpenHolds(openHolds, maxOpenHolds);
+        checkCapacity(used, hold, limit, openHolds, maxOpenHolds);
         return {
           id,
           used: used + hold,
@@ -227,11 +224,14 @@ export function createMemoryLedger(): UsageStore {
       return { id, ...row, remaining: Math.max(0, row.limit - row.used) };
     },
 
-    async releaseExpired(now) {
+    async releaseExpired(now, limit) {
       let released = 0;
       let kept = 0;
-      for (const hold of open.values()) {
-        if (hold.expiresAt > now) continue;
+      const expired = [...open.values()]
+        .filter((hold) => hold.expiresAt <= now)
+        .sort(byExpiry)
+        .slice(0, limit);
+      for (const hold of expired) {
         const liable = hold.status === "liable";
         close(hold, "expired", now, liable ? hold.reservedCredits : null);
         if (liable) kept++;

@@ -55,7 +55,7 @@ type HoldWhere = NonNullable<
 // A budget scan starts from links. Apply the same predicates to its
 // candidate IDs as a scan that starts directly from holds.
 function holdWhere(
-  { agent, subjectId, status }: HistoryQuery,
+  { agent, subjectId, status, modelId, provider }: HistoryQuery,
   ids?: string[],
 ): HoldWhere {
   return (b) =>
@@ -63,6 +63,8 @@ function holdWhere(
       ids ? b("id", "in", ids) : true,
       agent !== undefined ? b("agent", "=", agent) : true,
       subjectId !== undefined ? b("subjectId", "=", subjectId) : true,
+      modelId !== undefined ? b("modelId", "=", modelId) : true,
+      provider !== undefined ? b("provider", "=", provider) : true,
       status !== undefined ? b("status", "=", status) : true,
     );
 }

@@ -100,9 +100,9 @@ const paper = tegami({
       npm: { distTag: active.distTag },
     },
   },
-  // syncBump also versions private packages. Only these two npm ids ship.
+  // syncBump also versions private packages. Only these three npm ids ship.
   packages: () => ({ group: "dimah-agent" }),
-  ignore: [/^npm:(?!@dimah-agent\/(?:server|usage)$)/],
+  ignore: [/^npm:(?!@dimah-agent\/(?:server|usage|rate-limit)$)/],
   npm: {
     client: "pnpm",
     updateLockFile: true,

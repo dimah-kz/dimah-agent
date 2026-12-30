@@ -25,6 +25,19 @@ export function usageError(
 
 export const MAX_OPEN_HOLDS = 2_147_483_647;
 
+/** Explain denials consistently across the test double and conditional SQL writes. */
+export function checkCapacity(
+  used: number,
+  hold: number,
+  limit: number,
+  openHolds: number,
+  cap?: number,
+) {
+  if (used > limit - hold)
+    throw usageError("QUOTA_EXCEEDED", "Not enough credit for this turn.");
+  checkOpenHolds(openHolds, cap);
+}
+
 /** Check the current count before reserving another slot. */
 export function checkOpenHolds(count: number, cap?: number) {
   if (!Number.isInteger(count) || count < 0 || count > MAX_OPEN_HOLDS)

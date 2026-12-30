@@ -150,12 +150,24 @@ Set these under each key in `agents`. Only `model` is required.
 | `toolCallConcurrency` | Limits parallel tool calls in a step. Uses the SDK default.                      |
 | `maxRetries`          | Allows `2` retries per provider call by default. Set `0` to disable retries.     |
 | `maxOutputTokens`     | Caps output tokens per model step.                                               |
+| `setupTimeoutMs`      | Sets a separate setup deadline starting at agent authorization.                  |
 | `timeoutMs`           | Sets a deadline for the whole model and tool loop.                               |
 
 Use positive safe integers for step, output, concurrency, and timeout
 limits. `maxRetries` also accepts zero. The maximum timeout is
 2,147,483,647 ms.
 
-The timeout starts just before the AI SDK call, after tool setup. It
+Pass the setup `abortSignal` from `authorize`, `prepareMessages`, `connect` or
+`policy` to your own async calls. A setup timeout returns `TURN_TIMEOUT`.
+Cancelling a caller returns `TURN_ABORTED`. The server releases a pending
+reservation and closes a late connection without running the model.
+
+Plugin hooks receive the same signal. Admission and commit writes must
+finish before rollback, so configure storage timeouts and honor the signal
+in plugin callbacks. The setup timer stops before generation. Authentication,
+HTTP context resolution, result persistence and cleanup have their own
+app-defined deadlines.
+
+The `timeoutMs` timer starts just before the AI SDK call, after tool setup. It
 combines with the request or job signal. Providers and tools must honor
 cancellation. Settlement runs outside this deadline.

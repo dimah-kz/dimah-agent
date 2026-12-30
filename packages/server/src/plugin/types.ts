@@ -27,6 +27,8 @@ export interface TurnContext<
   readonly userMessageId: string;
   readonly trigger: TurnTrigger;
   readonly request?: Request;
+  /** Cooperative cancellation for setup hooks. Cleanup must still run. */
+  readonly abortSignal?: AbortSignal;
 }
 
 /** Pricing data for one completed AI SDK step, without messages or tool results. */
@@ -73,8 +75,12 @@ export interface AgentPlugin<
   hooks?: {
     /** Runs before the provider. Throw `agentError` to deny the turn. */
     admit?: (ctx: TurnContext<Subject, Context>) => Promise<void> | void;
-    /** Runs immediately before `streamText` or `generateText`. */
+    /** Runs after tool setup, before the final admission commit. */
     beforeProvider?: (
+      ctx: TurnContext<Subject, Context>,
+    ) => Promise<void> | void;
+    /** Exclusive final admission write, after all beforeProvider checks. */
+    commitAdmission?: (
       ctx: TurnContext<Subject, Context>,
     ) => Promise<void> | void;
     /** Provider usage arrived. */

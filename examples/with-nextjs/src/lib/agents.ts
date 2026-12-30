@@ -32,7 +32,7 @@ async function createAgents() {
         model: exampleModel(),
         instructions:
           "You are the support agent. Use search_code to look up the repository. You cannot open issues.",
-        async connect({ subject }) {
+        async connect({ subject, abortSignal }) {
           const mcp = await createMCPClient({
             transport: {
               type: "http",
@@ -41,10 +41,13 @@ async function createAgents() {
               fetch: (input, init) => mcpHandler(new Request(input, init)),
             },
           });
-          return {
-            tools: await mcp.tools(),
-            close: () => mcp.close(),
-          };
+          try {
+            abortSignal.throwIfAborted();
+            return { tools: await mcp.tools(), close: () => mcp.close() };
+          } catch (error) {
+            await mcp.close().catch(() => undefined);
+            throw error;
+          }
         },
         policy: () => ({ tools: ["search_code"] }),
       },

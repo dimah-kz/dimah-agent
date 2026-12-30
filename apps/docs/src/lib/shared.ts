@@ -53,6 +53,7 @@ export const xProfileUrl = "https://x.com/dimahkzx";
 export const npmPackageUrls = [
   "https://www.npmjs.com/package/@dimah-agent/server",
   "https://www.npmjs.com/package/@dimah-agent/usage",
+  "https://www.npmjs.com/package/@dimah-agent/rate-limit",
 ] as const;
 
 export function githubRepoUrl() {

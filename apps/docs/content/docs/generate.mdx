@@ -50,6 +50,7 @@ would read in chat. The agent's `authorize` callback still runs, with
 | `prompt`         | A string or a nonempty AI SDK `ModelMessage[]` without system roles.                                                 |
 | `idempotencyKey` | A nonblank string unique to this operation.                                                                          |
 | `output`         | Optional AI SDK specification for a structured result.                                                               |
+| `onResult`       | Optional app callback that saves the validated result before settlement.                                             |
 | `abortSignal`    | Optional signal for cancellation.                                                                                    |
 
 Set system instructions on the [agent](/docs/agents). For a message array,
@@ -117,6 +118,54 @@ job runner handles duplicate deliveries.
 If the worker lost the original `attemptId`, pass the job key to
 [`agents.usage.getOperation`](/docs/usage/history#find-an-operation)
 to check the charge without running the model again.
+
+## Save and recover a result
+
+Use `onResult` when a worker could stop between receiving a reply and
+returning it to the queue. Store the result by attempt ID in your app.
+Make the write idempotent and set a storage timeout.
+
+```ts
+const result = await agents.api.generate({
+  agent: "support",
+  subject: { id: job.userId },
+  prompt: job.transcript,
+  idempotencyKey: job.id,
+  async onResult({ attemptId, text }) {
+    await results.put(attemptId, text);
+  },
+});
+```
+
+When you request structured output the callback also receives typed
+`output`. Invalid output skips the callback. A failed save throws
+`RESULT_SAVE_FAILED` with `retryable: false` and reports the `onResult`
+phase. The server still settles reported usage.
+
+With the usage plugin, check the exact attempt from the original job key
+in a trusted worker before retrying.
+
+```ts
+const operation = await agents.usage.getOperation({
+  agent: "support",
+  subjectId: job.userId,
+  trigger: "generate",
+  operationId: job.id,
+});
+
+if (operation?.status === "settled") {
+  const saved = await results.get(operation.attemptId);
+  if (saved == null) throw new Error("Missing saved job result");
+  return saved;
+}
+```
+
+Implement `results` with your own database. Saving and charging are separate
+writes. If the save succeeds and settlement fails, use
+[settlement recovery](/docs/usage/holds#recover-a-failed-settlement) and
+read the saved result after the charge settles. Wait for open operations.
+Only an absent operation is eligible for a new attempt with the same key.
+Always let admission decide whether it can run.
 
 ## Cancellation
 
