@@ -28,8 +28,9 @@ const finish = {
   usage,
 } as const;
 
-function chatRequest(extra: unknown[] = []) {
+function chatRequest(extra: unknown[] = [], signal?: AbortSignal) {
   return new Request("https://app.test/api/agent/support", {
+    signal,
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -324,7 +325,7 @@ describe("SDK chat stream", () => {
     expect(prepareMessages).not.toHaveBeenCalled();
   });
 
-  it("checks a verified tool result against the connected schema before formatting it for the model", async () => {
+  function setupLookup(controller?: AbortController) {
     const release = vi.fn();
     const format = vi.fn(() => ({ type: "text" as const, value: "formatted" }));
     const provider = new MockLanguageModelV4({
@@ -353,29 +354,51 @@ describe("SDK chat stream", () => {
               }),
             },
           }),
-          policy: () => ({ tools: ["lookup"] }),
+          policy() {
+            controller?.abort();
+            return { tools: ["lookup"] };
+          },
         },
       },
       plugins: [{ id: "ledger", hooks: { release } }],
     });
     const submit = (output: unknown) =>
       agents.handler(
-        chatRequest([
-          {
-            id: "a",
-            role: "assistant",
-            parts: [
-              {
-                type: "tool-lookup",
-                toolCallId: "call",
-                state: "output-available",
-                input: {},
-                output,
-              },
-            ],
-          },
-        ]),
+        chatRequest(
+          [
+            {
+              id: "a",
+              role: "assistant",
+              parts: [
+                {
+                  type: "tool-lookup",
+                  toolCallId: "call",
+                  state: "output-available",
+                  input: {},
+                  output,
+                },
+              ],
+            },
+          ],
+          controller?.signal,
+        ),
       );
+    return { submit, provider, format, release };
+  }
+
+  it("skips tool output conversion if chat is cancelled during policy evaluation", async () => {
+    const { submit, provider, format, release } = setupLookup(
+      new AbortController(),
+    );
+    const response = await submit(42);
+    expect(await response.json()).toMatchObject({ code: "TURN_ABORTED" });
+    expect(format).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(provider.doStreamCalls).toHaveLength(0);
+  });
+
+  it("checks a verified tool result against the connected schema before formatting it for the model", async () => {
+    const { submit, provider, format, release } = setupLookup();
     const invalid = await submit("bad");
     expect(await invalid.json()).toMatchObject({
       code: "CONTINUATION_FORBIDDEN",

@@ -161,6 +161,9 @@ export async function begin<Subject extends AgentSubject, Context>(
   ) => {
     if (finished) return;
     finished = true;
+    // A deadline reached during settlement or close must not reclassify
+    // an earlier failure when Attempt.run receives it after cleanup.
+    if (!attempt.signal?.aborted) attempt.signal = undefined;
     const outcome = usage
       ? { usage, steps: completed }
       : started
@@ -243,6 +246,7 @@ export async function begin<Subject extends AgentSubject, Context>(
         })
       : { tools: {} };
 
+    attempt.signal?.throwIfAborted();
     attempt.phase = "policy";
     const policy = agent.policy
       ? await agent.policy({
@@ -251,6 +255,7 @@ export async function begin<Subject extends AgentSubject, Context>(
           agent: input.agentName,
         })
       : { tools: [] };
+    attempt.signal?.throwIfAborted();
     const tools = filterTools(connection.tools, policy.tools);
     const allow = Object.keys(tools);
     attempt.phase = "prepareMessages";
@@ -306,6 +311,7 @@ export async function begin<Subject extends AgentSubject, Context>(
         }
       });
     }
+    const signal = attempt.signal;
     const settings = {
       ...prompt,
       model,
@@ -317,18 +323,22 @@ export async function begin<Subject extends AgentSubject, Context>(
       onLanguageModelCallStart: markStarted,
       onToolExecutionStart: markStarted,
       prepareStep: async (options: Parameters<typeof prepareStep>[0]) => {
+        signal?.throwIfAborted();
+        let step;
         try {
-          return await prepareStep(options);
+          step = await prepareStep(options);
         } catch (error) {
           attempt.phase = "prepareStep";
           throw error;
         }
+        signal?.throwIfAborted();
+        return step;
       },
       stopWhen,
       maxRetries: agent.maxRetries,
       toolCallConcurrency: agent.toolCallConcurrency,
       maxOutputTokens: agent.maxOutputTokens,
-      abortSignal: attempt.signal,
+      abortSignal: signal,
       onStepEnd: ({ stepNumber, model, usage }: StepResult<ToolSet>) => {
         completed.push({
           stepNumber,

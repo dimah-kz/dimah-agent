@@ -963,6 +963,117 @@ describe("turn controls and reporting", () => {
     },
   );
 
+  it("skips policy and closes the connection if a job is cancelled during setup", async () => {
+    const controller = new AbortController();
+    const close = vi.fn();
+    const release = vi.fn();
+    const policy = vi.fn(() => ({ tools: [] }));
+    const model = textModel("unused");
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: {
+          model,
+          connect() {
+            controller.abort();
+            return { tools: {}, close };
+          },
+          policy,
+        },
+      },
+      plugins: [{ id: "ledger", hooks: { release } }],
+    });
+    await expect(
+      agents.api.generate({ ...job, abortSignal: controller.signal }),
+    ).rejects.toMatchObject({ code: "TURN_ABORTED" });
+    expect(policy).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(model.doGenerateCalls).toHaveLength(0);
+  });
+
+  function cancelFirstStep() {
+    const controller = new AbortController();
+    const release = vi.fn();
+    const abandon = vi.fn();
+    const model = textModel("unused");
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: {
+          model,
+          prepareStep() {
+            controller.abort();
+            return {};
+          },
+        },
+      },
+      plugins: [{ id: "ledger", hooks: { release, abandon } }],
+    });
+    return { agents, model, signal: controller.signal, release, abandon };
+  }
+
+  it("releases the hold if the first prepareStep is cancelled on a job", async () => {
+    const { agents, model, signal, release, abandon } = cancelFirstStep();
+    await expect(
+      agents.api.generate({ ...job, abortSignal: signal }),
+    ).rejects.toMatchObject({ code: "TURN_ABORTED" });
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+    expect(abandon).not.toHaveBeenCalled();
+  });
+
+  it("releases the hold if the first prepareStep is cancelled on chat", async () => {
+    const { agents, model, signal, release, abandon } = cancelFirstStep();
+    const response = await agents.handler(
+      new Request(chatRequest(), { signal }),
+    );
+    await response.text();
+    // The SDK can finish the UI stream before the step resumes.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+    expect(abandon).not.toHaveBeenCalled();
+  });
+
+  it("preserves a permanent provider failure when the deadline expires during cleanup", async () => {
+    const controller = new AbortController();
+    const failure = new APICallError({
+      message: "invalid request",
+      url: "https://provider.test",
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+    });
+    const abandon = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: {
+          model: new MockLanguageModelV4({
+            doGenerate: async () => {
+              throw failure;
+            },
+          }),
+          connect: () => ({
+            tools: {},
+            close: () =>
+              controller.abort(new DOMException("late", "TimeoutError")),
+          }),
+        },
+      },
+      plugins: [{ id: "ledger", hooks: { abandon } }],
+    });
+    await expect(
+      agents.api.generate({ ...job, abortSignal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "PROVIDER_ERROR",
+      retryable: false,
+      cause: failure,
+    });
+    expect(abandon).toHaveBeenCalledOnce();
+  });
+
   it("releases a cancelled job before calling the provider", async () => {
     const controller = new AbortController();
     const release = vi.fn();
