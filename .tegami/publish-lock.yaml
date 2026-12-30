@@ -1,17 +1,17 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Filter usage by agent and subject\n\n`agents.usage.summary()` and `agents.usage.listHolds()` accept `agent`, `subjectId`, or both. Pass the same filters to see a member's share of a team budget and the attempts behind that total.\n"
-    filename: 2026-12-30-filter-shared-budgets.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Throw and narrow server errors from the package entry\n\n`@dimah-agent/server` exports `agentError` and `isAgentError`. App hooks can throw `agentError(\"CONTINUATION_FORBIDDEN\")` and keep the HTTP status from `SERVER_ERROR_STATUS`. `isAgentError` matches an `AgentError` from another copy of the package.\n"
+    filename: 2026-12-30-error-helpers.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Find the original attempt after a retry\n\n`agents.usage.getOperation()` returns the open or settled attempt ID and status for a subject, agent, trigger and operation ID. After pruning, the lookup still identifies the settled attempt and returns `pruned: true`.\n"
-    filename: 2026-12-30-find-an-operation.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: patch\n---\n\n### Chat POST works with the Next.js App Router request\n\n`agents.handler` rebuilds a POST from the request URL, headers, and body. A Next.js route can export the handler directly. A signed-out chat request returns `401 SUBJECT_REQUIRED`.\n"
+    filename: 2026-12-30-next-request-handler.md
     v: 0.0.0
 core:packages:
-  - id: npm:@dimah-agent/server
-    updated: true
   - changelogIds:
-      - 2026-12-30-filter-shared-budgets.md
-      - 2026-12-30-find-an-operation.md
-    id: npm:@dimah-agent/usage
+      - 2026-12-30-error-helpers.md
+      - 2026-12-30-next-request-handler.md
+    id: npm:@dimah-agent/server
+    updated: true
+  - id: npm:@dimah-agent/usage
     updated: true
 npm:packages:
   - distTag: latest

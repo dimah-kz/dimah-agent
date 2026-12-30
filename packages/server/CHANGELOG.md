@@ -1,3 +1,13 @@
+## @dimah-agent/server@0.3.0
+
+### Throw and narrow server errors from the package entry
+
+`@dimah-agent/server` exports `agentError` and `isAgentError`. App hooks can throw `agentError("CONTINUATION_FORBIDDEN")` and keep the HTTP status from `SERVER_ERROR_STATUS`. `isAgentError` matches an `AgentError` from another copy of the package.
+
+### Chat POST works with the Next.js App Router request
+
+`agents.handler` rebuilds a POST from the request URL, headers, and body. A Next.js route can export the handler directly. A signed-out chat request returns `401 SUBJECT_REQUIRED`.
+
 ## @dimah-agent/server@0.1.1
 
 ### Package guides for chat, background jobs, and shared credit limits
