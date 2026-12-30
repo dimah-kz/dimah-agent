@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { siteAuthor } from "@/lib/author";
+import { dimah } from "@/lib/author";
 import { QuoteKey } from "./home/quote-key";
 import styles from "./author-quote.module.css";
 
@@ -18,17 +18,17 @@ export function AuthorQuote({
       {excerpt && <QuoteKey />}
       <blockquote>{children}</blockquote>
       <figcaption className={styles.signature}>
-        <a href={siteAuthor.url} className={styles.author}>
+        <a href={dimah.url} className={styles.author}>
           <Image
-            src={siteAuthor.image}
+            src={dimah.image}
             alt=""
             width={40}
             height={40}
             className="rounded-full"
           />
           <span>
-            <span className={styles.name}>{siteAuthor.name}</span>
-            {siteAuthor.title}
+            <span className={styles.name}>{dimah.name}</span>
+            {dimah.title}
           </span>
         </a>
         {excerpt && (

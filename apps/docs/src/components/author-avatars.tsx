@@ -2,7 +2,12 @@ import { SiGithub, SiX } from "@icons-pack/react-simple-icons";
 import { LinkIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarGroup,
+  AvatarImage,
+} from "@/components/ui/avatar";
 import {
   HoverCard,
   HoverCardContent,
@@ -12,24 +17,24 @@ import type { BlogAuthor } from "@/lib/blog";
 
 type AvatarSize = "sm" | "default" | "lg";
 
-/** Overlapping avatars of a post's authors. Each opens its author's card on hover. */
-export function BlogAuthorAvatars({
+/** Keep the first profile in front, in the same order as the byline. */
+export function AuthorAvatars({
   authors,
   size = "default",
   className,
 }: {
-  authors: BlogAuthor[];
+  authors: readonly BlogAuthor[];
   size?: AvatarSize;
   className?: string;
 }) {
   if (authors.length === 0) return;
 
   return (
-    <div className={cn("flex shrink-0 -space-x-2", className)}>
+    <AvatarGroup className={cn("isolate shrink-0", className)}>
       {authors.map((author) => (
-        <BlogAuthorAvatar key={author.name} author={author} size={size} />
+        <AuthorAvatar key={author.name} author={author} size={size} />
       ))}
-    </div>
+    </AvatarGroup>
   );
 }
 
@@ -38,33 +43,34 @@ export function BlogAuthorAvatars({
  * profile links. With a `url`, the avatar links to it, and focus shows the
  * card too.
  */
-export function BlogAuthorAvatar({
+function AuthorAvatar({
   author,
   size = "default",
 }: {
   author: BlogAuthor;
   size?: AvatarSize;
 }) {
+  const isGitHub = author.url && new URL(author.url).hostname === "github.com";
+
   return (
     <HoverCard>
       <HoverCardTrigger
         href={author.url}
         render={author.url ? undefined : <span />}
-        aria-label={author.name}
+        aria-label={isGitHub ? `${author.name} on GitHub` : author.name}
+        aria-description={author.title}
         delay={200}
-        className="rounded-full ring-2 ring-background outline-none focus-visible:ring-fd-ring"
+        className="rounded-full ring-2 ring-background outline-none first:z-10 focus-visible:ring-fd-ring"
       >
         <AuthorImage author={author} size={size} />
       </HoverCardTrigger>
-      <HoverCardContent side="top" className="w-72 p-4">
+      <HoverCardContent side="top" sideOffset={10} className="w-72 p-4">
         <div className="flex items-center gap-3">
           <AuthorImage author={author} size="lg" />
           <div className="flex min-w-0 flex-col">
             <p className="truncate font-semibold">{author.name}</p>
             {author.title ? (
-              <p className="truncate text-xs text-muted-foreground">
-                {author.title}
-              </p>
+              <p className="text-xs text-muted-foreground">{author.title}</p>
             ) : null}
           </div>
         </div>
@@ -72,7 +78,7 @@ export function BlogAuthorAvatar({
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 border-t pt-3 text-xs text-muted-foreground">
             {author.url ? (
               <ProfileLink href={author.url}>
-                {new URL(author.url).hostname === "github.com" ? (
+                {isGitHub ? (
                   <SiGithub aria-hidden color="currentColor" />
                 ) : (
                   <LinkIcon aria-hidden />

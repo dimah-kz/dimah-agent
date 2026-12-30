@@ -129,4 +129,10 @@ pnpm test
 
 See the [contributing guide](CONTRIBUTING.md) and [architecture](docs/agents/architecture.md) before extending the packages. Report security issues [privately](SECURITY.md).
 
+## Founders and contributors
+
+[<img src="apps/docs/public/dimah-avatar.png" width="32" height="32" alt="" align="middle"> Dimah](https://dimah.dev)
+&nbsp; · &nbsp;
+[<img src="apps/docs/public/arya-avatar.webp" width="32" height="32" alt="" align="middle"> Arya Askarzadeh](https://aryaaskarzadeh.com)
+
 [MIT license](LICENSE)

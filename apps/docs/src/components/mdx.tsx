@@ -7,12 +7,14 @@ import * as StepsComponents from "fumadocs-ui/components/steps";
 import type { MDXComponents } from "mdx/types";
 import { AuthorQuote } from "@/components/author-quote";
 import { ErrorCodeTable } from "@/components/error-code-table";
+import { Founders } from "@/components/founders";
 
 export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
     AuthorQuote,
     ErrorCodeTable,
+    Founders,
     ...AccordionComponents,
     ...TabsComponents,
     ...FilesComponents,

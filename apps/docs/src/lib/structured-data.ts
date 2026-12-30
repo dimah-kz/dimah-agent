@@ -1,4 +1,4 @@
-import { siteAuthor } from "./author";
+import { arya, dimah, founders } from "./author";
 import type { BlogAuthor } from "./blog";
 import {
   appName,
@@ -218,11 +218,9 @@ export function blogJsonLd(input: {
 export function siteJsonLd(origin: string) {
   const repo = githubRepoUrl();
   const software = { "@id": softwareId(origin) };
-  const author = {
-    "@type": "Person",
-    name: siteAuthor.name,
-    url: siteAuthor.url,
-    sameAs: [siteAuthor.github, siteAuthor.x],
+  const credits = {
+    author: { "@id": dimah.url },
+    contributor: { "@id": arya.url },
   };
   const publisher = { "@id": organizationId(origin) };
 
@@ -231,6 +229,14 @@ export function siteJsonLd(origin: string) {
     "@graph": [
       {
         ...organization(origin),
+        founder: founders.map(({ name, url, image, github, x }) => ({
+          "@type": "Person",
+          "@id": url,
+          name,
+          url,
+          image: absolute(origin, image),
+          sameAs: [github, `https://x.com/${x}`],
+        })),
         slogan: siteSlogan,
         sameAs: [repo],
       },
@@ -266,7 +272,7 @@ export function siteJsonLd(origin: string) {
         downloadUrl: npmPackageUrls[0],
         sameAs: npmPackageUrls,
         keywords: siteKeywords.join(", "),
-        author,
+        ...credits,
         publisher,
         offers: {
           "@type": "Offer",
@@ -293,7 +299,7 @@ export function siteJsonLd(origin: string) {
         runtimePlatform: "Node.js 24+",
         license: "https://opensource.org/licenses/MIT",
         isAccessibleForFree: true,
-        author,
+        ...credits,
         publisher,
       },
     ],

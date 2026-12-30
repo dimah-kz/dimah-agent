@@ -15,7 +15,7 @@ import type { BlogAuthor, BlogPost, BlogTag } from "@/lib/blog";
 import { formatDate } from "@/lib/date";
 import { enterDelay, enterPart } from "@/lib/motion";
 import { rssRoute } from "@/lib/shared";
-import { BlogAuthorAvatars } from "./author";
+import { AuthorAvatars } from "@/components/author-avatars";
 import { BlogPanel } from "./panel";
 import { BlogCover } from "./cover";
 
@@ -93,7 +93,7 @@ export function BlogByline({
 }) {
   return (
     <div className={cn("flex min-w-0 items-center gap-3", className)}>
-      <BlogAuthorAvatars
+      <AuthorAvatars
         authors={post.authors}
         size={size}
         className="relative z-10"

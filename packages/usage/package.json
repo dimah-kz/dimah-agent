@@ -31,6 +31,9 @@
   },
   "license": "MIT",
   "author": "dimah",
+  "contributors": [
+    "Arya Askarzadeh (https://aryaaskarzadeh.com)"
+  ],
   "sideEffects": false,
   "type": "module",
   "exports": {

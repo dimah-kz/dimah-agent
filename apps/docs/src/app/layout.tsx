@@ -13,7 +13,7 @@ import {
 } from "@/lib/shared";
 import { siteJsonLd } from "@/lib/structured-data";
 import { JsonLd } from "@/components/json-ld";
-import { siteAuthor } from "@/lib/author";
+import { founders } from "@/lib/author";
 import {
   getSiteUrl,
   isProductionDeploy,
@@ -58,7 +58,7 @@ export const metadata: Metadata = {
   applicationName: appName,
   category: "technology",
   keywords: pageBrandKeywords,
-  authors: [{ name: siteAuthor.name, url: siteAuthor.url }],
+  authors: founders.map(({ name, url }) => ({ name, url })),
   creator: "@dimahkzx",
   publisher: appName,
   openGraph: {
