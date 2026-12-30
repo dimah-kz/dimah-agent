@@ -10,6 +10,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { z } from "zod";
 import { dimahAgent, type GenerateInput } from "../dimah-agent";
+import { AgentError } from "../error";
 import type { ChatEndEvent } from "./chat";
 
 const subject = { id: "arya", org: "team" };
@@ -74,7 +75,71 @@ describe("SDK job output", () => {
     expect(result.text).toBe('{"answer":42}');
     expect(model.doGenerateCalls[0]?.responseFormat?.type).toBe("json");
     expect(settle).toHaveBeenCalledTimes(1);
-    expect(await agents.api.generate(job)).not.toHaveProperty("output");
+    const save = vi.fn();
+    expect(
+      await agents.api.generate({ ...job, onResult: save }),
+    ).not.toHaveProperty("output");
+    expect(save.mock.calls[0]?.[0]).not.toHaveProperty("output");
+  });
+
+  it("isolates nested output from edits during and after persistence", async () => {
+    const text = '{"items":[{"value":7}]}';
+    const { agents, settle } = setup(text);
+    const schema = z.object({
+      items: z.array(z.object({ value: z.number().min(0) })),
+    });
+    const save = vi.fn(({ output }: { output: z.infer<typeof schema> }) => {
+      for (const item of output.items) item.value = -1;
+    });
+    const result = await agents.api.generate({
+      ...job,
+      output: Output.object({ schema }),
+      onResult: save,
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.output).toEqual({ items: [{ value: 7 }] });
+    save.mock.calls[0]?.[0].output.items.pop();
+    expect(result.output).toEqual({ items: [{ value: 7 }] });
+    expect(result.text).toBe(text);
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps earlier output and save errors when settlement also fails", async () => {
+    const { agents, settle } = setup('{"answer":42}');
+    const failure = new AgentError("STORE_UNAVAILABLE", 503);
+    settle.mockRejectedValue(failure);
+    await expect(
+      agents.api.generate({
+        ...job,
+        output: Output.object({ schema: z.object({ missing: z.string() }) }),
+      }),
+    ).rejects.toMatchObject({ code: "PROVIDER_ERROR", retryable: false });
+    await expect(
+      agents.api.generate({
+        ...job,
+        output,
+        onResult() {
+          throw new Error("save failed");
+        },
+      }),
+    ).rejects.toMatchObject({ code: "RESULT_SAVE_FAILED", retryable: false });
+    expect(settle).toHaveBeenCalledTimes(2);
+  });
+
+  it("only requires cloneable output for persistence and still settles a failed copy", async () => {
+    const { agents, settle } = setup("hello");
+    const custom = {
+      ...Output.text(),
+      parseCompleteOutput: async () => ({ read: () => "hello" }),
+    };
+    const result = await agents.api.generate({ ...job, output: custom });
+    expect(result.output.read()).toBe("hello");
+    const save = vi.fn();
+    await expect(
+      agents.api.generate({ ...job, output: custom, onResult: save }),
+    ).rejects.toMatchObject({ code: "RESULT_SAVE_FAILED", retryable: false });
+    expect(save).not.toHaveBeenCalled();
+    expect(settle).toHaveBeenCalledTimes(2);
   });
 
   it("saves only validated, typed results before billing", async () => {

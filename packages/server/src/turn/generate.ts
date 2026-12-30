@@ -25,10 +25,7 @@ export async function saveJobResult<S extends AgentSubject>(
     };
     if (onResult) {
       attempt.phase = "onResult";
-      await onResult({
-        ...response,
-        stopReasons: structuredClone(details.stopReasons),
-      });
+      await onResult(structuredClone(response));
       attempt.phase = "provider";
     }
     saved = true;

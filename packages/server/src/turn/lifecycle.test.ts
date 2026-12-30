@@ -2,6 +2,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { dimahAgent } from "../dimah-agent";
+import { AgentError } from "../error";
 import { textModel } from "../test/models";
 import { chatRequest } from "../test/chat";
 
@@ -157,45 +158,93 @@ describe("turn cleanup", () => {
 });
 
 describe("dimahAgent api.generate", () => {
-  it("runs remaining settlement hooks when an observer fails", async () => {
-    const close = vi.fn();
-    const settle = vi.fn();
-    const abandon = vi.fn();
+  const job = {
+    agent: "support" as const,
+    subject: { id: "arya" },
+    prompt: "hello",
+    idempotencyKey: "job",
+  };
+  const outage = new AgentError("STORE_UNAVAILABLE", 503, "offline", {
+    retryAfterSeconds: 30,
+  });
+
+  it.each([new Error("observer failed"), outage])(
+    "keeps a saved job non-retryable and runs remaining hooks after %s",
+    async (failure) => {
+      const close = vi.fn();
+      const settle = vi.fn();
+      const abandon = vi.fn();
+      const onResult = vi.fn();
+      const onError = vi.fn();
+      const model = textModel("ok");
+      const agents = dimahAgent({
+        onError,
+        resolveSubject: () => null,
+        agents: {
+          support: {
+            model,
+            connect: () => ({ tools: {}, close }),
+          },
+        },
+        plugins: [
+          {
+            id: "observer",
+            hooks: {
+              settle() {
+                throw failure;
+              },
+            },
+          },
+          { id: "ledger", hooks: { settle, abandon } },
+        ],
+      });
+      await expect(
+        agents.api.generate({ ...job, onResult }),
+      ).rejects.toMatchObject({
+        code: "SETTLEMENT_FAILED",
+        status: 500,
+        cause: failure,
+        retryable: false,
+        retryAfterSeconds: undefined,
+      });
+      expect(onError).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          phase: "settle",
+          pluginId: "observer",
+          error: failure,
+        }),
+      );
+      expect(model.doGenerateCalls).toHaveLength(1);
+      expect(onResult).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledTimes(1);
+      expect(abandon).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps a store outage retryable before the provider starts", async () => {
+    const model = textModel("unused");
     const agents = dimahAgent({
       resolveSubject: () => null,
-      agents: {
-        support: {
-          model: textModel("ok"),
-          connect: () => ({ tools: {}, close }),
-        },
-      },
+      agents: { support: { model } },
       plugins: [
         {
-          id: "observer",
+          id: "ledger",
           hooks: {
-            settle() {
-              throw new Error("observer failed");
+            admit() {
+              throw outage;
             },
           },
         },
-        { id: "ledger", hooks: { settle, abandon } },
       ],
     });
-    await expect(
-      agents.api.generate({
-        agent: "support",
-        subject: { id: "arya" },
-        prompt: "hello",
-        idempotencyKey: "job",
-      }),
-    ).rejects.toMatchObject({
-      code: "SETTLEMENT_FAILED",
-      cause: new Error("observer failed"),
-      retryable: false,
+    await expect(agents.api.generate(job)).rejects.toMatchObject({
+      code: "STORE_UNAVAILABLE",
+      status: 503,
+      retryable: true,
+      retryAfterSeconds: 30,
     });
-    expect(settle).toHaveBeenCalledTimes(1);
-    expect(abandon).not.toHaveBeenCalled();
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(model.doGenerateCalls).toHaveLength(0);
   });
 
   it("runs the same admission path and returns text", async () => {

@@ -155,10 +155,17 @@ const result = await agents.api.generate({
 });
 ```
 
-When you request structured output the callback also receives typed
-`output`. Invalid output skips the callback. A failed save throws
+The callback receives a structured clone of the result, including typed
+`output` when requested. Editing nested values or stop reasons in the
+callback leaves the caller's result intact. Use plain data for custom
+outputs. Cloning drops class prototypes and rejects functions.
+
+Invalid output skips the callback. A failed clone or save throws
 `RESULT_SAVE_FAILED` with `retryable: false` and reports the `onResult`
-phase. The server still settles reported usage.
+phase. The server still settles reported usage. If the save succeeds
+and settlement fails, the job throws `SETTLEMENT_FAILED` with
+`retryable: false`. [Recover the charge](/docs/usage/holds#recover-a-failed-settlement)
+using the attempt ID and keep the saved result.
 
 With the usage plugin, check the exact attempt from the original job key
 in a trusted worker before retrying.

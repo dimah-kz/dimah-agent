@@ -22,7 +22,7 @@ export type GenerateInput<
   /** Same role as the user message id. The usage plugin enforces deduplication. */
   idempotencyKey: string;
   abortSignal?: AbortSignal;
-  /** Save a validated job result in application storage before settlement. */
+  /** Save a structured clone of the validated job result before settlement. */
   onResult?: (
     result: Omit<GenerateOutcome<NoInfer<Spec>>, "usage">,
   ) => void | PromiseLike<void>;
