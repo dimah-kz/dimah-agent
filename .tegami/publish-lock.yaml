@@ -1,16 +1,14 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: major\n---\n\n### Limit simultaneous turns on each budget\n\nSet `maxOpenHolds` on a budget in `quote` to cap pending and liable turns across chat, jobs and server instances. If credits are available but all slots are taken, the server returns retryable `429 TOO_MANY_OPEN_HOLDS` before tools or the model start.\n\n- **Balances.** `agents.usage.budget()` returns `openHolds` and the last admitted `maxOpenHolds`. Uncapped turns still count while open.\n- **Cleanup.** Settlement, release and expiry cleanup each free the slot when they close the hold.\n\n#### Breaking changes\n\n- **Database.** Upgrade to [usage schema 1.2.0](https://agent.dimah.dev/docs/usage/schema#upgrade-to-120) before serving traffic, even without a cap. Kysely's `migrate(client)` counts existing open holds. Include the documented backfill in Drizzle and Prisma migrations.\n- **Types.** Include `openHolds` and `maxOpenHolds` in manually constructed `BudgetSnapshot` values. Handle `TOO_MANY_OPEN_HOLDS` in exhaustive usage error handlers.\n"
-    filename: 2026-12-30-limit-open-holds.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Compare usage across a shared budget\n\n`agents.usage.breakdown()` returns the total and a summary for each agent, subject, or source (chat or job) in one pass over retained attempts. It accepts the same filters as `summary()` and lists the groups with the most settled credits first.\n"
-    filename: 2026-12-30-usage-breakdown.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Continue API development on 0.x\n\nVersion `0.4.0` has the same API as the premature `1.0.0` release. If you installed `1.0.0`, switch each installed `@dimah-agent` package to `0.4.0` to receive future updates on the development line. Keep the two packages at matching versions.\n\nUpgrading from `0.3.0` adds `maxOpenHolds` to limit simultaneous turns per budget and `agents.usage.breakdown()` to compare usage by agent, subject or source.\n\n#### Breaking changes\n\n- **Database.** Upgrade to [usage schema 1.2.0](https://agent.dimah.dev/docs/usage/schema#upgrade-to-120) before serving traffic, even without a cap. Kysely's `migrate(client)` counts open holds. Include the documented backfill in Drizzle and Prisma migrations. Skip this step if you already migrated for `1.0.0`.\n- **Types.** Include `openHolds` and `maxOpenHolds` in manually constructed `BudgetSnapshot` values. Handle `TOO_MANY_OPEN_HOLDS` in exhaustive usage error handlers.\n"
+    filename: 2026-12-30-continue-api-development.md
     v: 0.0.0
 core:packages:
-  - id: npm:@dimah-agent/server
+  - changelogIds:
+      - 2026-12-30-continue-api-development.md
+    id: npm:@dimah-agent/server
     updated: true
   - changelogIds:
-      - 2026-12-30-limit-open-holds.md
-      - 2026-12-30-usage-breakdown.md
+      - 2026-12-30-continue-api-development.md
     id: npm:@dimah-agent/usage
     updated: true
 npm:packages:
