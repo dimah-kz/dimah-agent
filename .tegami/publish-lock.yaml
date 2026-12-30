@@ -1,21 +1,16 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/rate-limit\":\n    type: minor\n---\n\n### Limit requests across chat and background jobs\n\nInstall `@dimah-agent/rate-limit` alongside the server to check user and team windows in one transaction. A full window returns `429 RATE_LIMITED` with `Retry-After`. Jobs receive `retryAfterSeconds`.\n\n- **Setup.** Run `createRateLimitTable(db)` in an app migration before using `kyselyRateLimitStore(db)` with PostgreSQL or SQLite.\n- **Tests.** Use `createMemoryRateLimitStore()` from `@dimah-agent/rate-limit/testing` for one process.\n"
-    filename: 2026-12-30-request-limits.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Release cancelled reservations and save job results before charging\n\nA turn keeps its reservation pending through every `beforeProvider` check. Cancelling tool setup releases the reservation and closes a late connection. Set `setupTimeoutMs` to bound setup separately from generation.\n\n- **Jobs.** Pass `onResult` to `agents.api.generate` to persist a validated result in the app. A failed save still settles reported usage.\n- **Cleanup.** Pass a positive `limit` to `agents.usage.releaseExpired` to bound work across both hold states.\n- **Reports.** Filter retained history by `modelId` or `provider`. Group `breakdown` by either field or by UTC hour, day or month.\n\n#### Breaking changes\n\n- **Errors.** Handle `RESULT_SAVE_FAILED` in exhaustive server error handlers and `onResult` in error phase switches.\n- **Plugins.** Run final credit writes in the exclusive `commitAdmission` hook. All `beforeProvider` checks now see a pending usage reservation.\n- **Callback fixtures.** Include `abortSignal` when constructing agent setup callback arguments by hand.\n- **Reports.** Handle the additional grouping fields in exhaustive switches on `BreakdownInput[\"by\"]`.\n"
-    filename: 2026-12-30-turn-reliability.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Choose tools by turn and stop before another paid step\n\nUse `source` and `trigger` in `connect` and `policy` to give the same agent different tools in chat and jobs. Both callbacks receive the final operation ID, user message ID and attempt ID.\n\n- **Testing.** Import `createTestAgent` from `@dimah-agent/server/testing` to exercise the HTTP handler and job API with a local model.\n- **Costs.** Set `usage({ stopWhen, ... })` to check estimated spend between steps. Opting in can call `toCredits` multiple times, so keep pricing free of side effects. Final settlement still covers the full reported usage.\n- **Plugins.** Return `true` from `hooks.stopWhen` to stop the SDK loop after a completed step.\n- **Reports.** The SQL adapters can aggregate retained usage in the database with the existing tables. For Prisma on PostgreSQL, pass the client’s schema as `reportSchema` to opt in.\n\n#### Breaking changes\n\n- **Callback fixtures.** Supply `source`, `trigger`, `attemptId`, `operationId` and `userMessageId` when constructing `connect` or `policy` inputs by hand. Setup callbacks now type the shared turn fields as read-only.\n"
+    filename: 2026-12-30-control-tools-and-step-costs.md
     v: 0.0.0
 core:packages:
-  - changelogIds:
-      - 2026-12-30-request-limits.md
-    id: npm:@dimah-agent/rate-limit
+  - id: npm:@dimah-agent/rate-limit
     updated: true
   - changelogIds:
-      - 2026-12-30-turn-reliability.md
+      - 2026-12-30-control-tools-and-step-costs.md
     id: npm:@dimah-agent/server
     updated: true
   - changelogIds:
-      - 2026-12-30-turn-reliability.md
+      - 2026-12-30-control-tools-and-step-costs.md
     id: npm:@dimah-agent/usage
     updated: true
 npm:packages:
