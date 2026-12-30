@@ -25,6 +25,7 @@ async function SignedInChat() {
   const session = await auth.api.getSession({ headers: await headers() });
   return (
     <ChatApp
+      key={session?.user.id ?? "guest"}
       initialUser={
         session ? { id: session.user.id, name: session.user.name } : null
       }

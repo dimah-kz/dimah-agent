@@ -16,6 +16,7 @@
     "@ai-sdk/openai": "4.0.145",
     "@ai-sdk/react": "4.0.217",
     "@base-ui/react": "^1.10.0",
+    "@dimah-agent/rate-limit": "workspace:*",
     "@dimah-agent/server": "workspace:*",
     "@dimah-agent/usage": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",

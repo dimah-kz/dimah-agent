@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { prismaAdapter } from "../adapters/prisma";
 import { migrate } from "../migrate";
 import { testDatabases } from "../test/databases";
 import { createFumaLedger } from "./fuma-ledger";
@@ -500,6 +501,77 @@ describe.each([...testDatabases, { name: "memory", create: undefined }])(
       });
     });
 
+    it("keeps exact keys, partial counts and safe totals on the aggregate path", async () => {
+      expect.hasAssertions();
+      await withLedger(async (ledger) => {
+        const budgetId = "team?'نمونه";
+        const now = new Date();
+        const scope = {
+          budgetId,
+          from: now,
+          to: new Date(+now + 1),
+          agent: "a?'",
+          modelId: "",
+        };
+        for (const id of ["one", "two", "three"]) {
+          const turn = {
+            holdId: id,
+            agent: scope.agent,
+            subjectId: "a",
+            userMessageId: id,
+            operationId: id,
+            trigger: "generate" as const,
+            modelId: "",
+            now,
+            pendingTtlMs: 60_000,
+            quote: { hold: 1, budgets: [{ id: budgetId, limit: 50 }] },
+          };
+          await ledger.admit(turn);
+          await ledger.markLiable(turn, 60_000);
+          await ledger.settle({
+            ...turn,
+            credits: 1,
+            inputTokens: id === "one" ? 0 : undefined,
+            outputTokens: id === "three" ? 1 : undefined,
+          });
+        }
+        const report = await ledger.breakdown({ ...scope, by: "modelId" });
+        expect(report.total).toMatchObject({
+          settledCredits: 3,
+          inputTokens: 0,
+          outputTokens: 1,
+          unreported: 1,
+        });
+        expect(report.groups).toEqual([{ key: "", ...report.total }]);
+        expect(await ledger.summary({ budgetId, agent: "a" })).toMatchObject({
+          settledCredits: 0,
+        });
+        for (const id of ["large", "more"]) {
+          const turn = {
+            holdId: id,
+            agent: "other",
+            subjectId: "a",
+            userMessageId: id,
+            operationId: id,
+            trigger: "generate" as const,
+            now,
+            pendingTtlMs: 60_000,
+            quote: { hold: 1, budgets: [{ id: budgetId, limit: 50 }] },
+          };
+          await ledger.admit(turn);
+          await ledger.markLiable(turn, 60_000);
+          await ledger.settle({
+            ...turn,
+            credits: 1,
+            inputTokens: Number.MAX_SAFE_INTEGER,
+          });
+        }
+        await expect(ledger.summary({ budgetId })).rejects.toMatchObject({
+          code: "STORE_UNAVAILABLE",
+        });
+      });
+    });
+
     it("filters a shared budget by exact subject, agent and admission time", async () => {
       expect.hasAssertions();
       await withLedger(checkFilters);
@@ -565,6 +637,19 @@ it("paginates sparse budget matches across empty batches at the same timestamp",
     await close();
   }
 });
+
+it.each(["", "x".repeat(64), 'tenant".other', "tenant?"])(
+  "rejects invalid PostgreSQL report schema %j before executing SQL",
+  (reportSchema) => {
+    expect(() =>
+      prismaAdapter({
+        prisma: undefined,
+        provider: "postgresql",
+        reportSchema,
+      }),
+    ).toThrow(TypeError);
+  },
+);
 
 it("validates pagination, windows and cleanup before touching history", async () => {
   const ledger = createMemoryLedger();

@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 import { drizzleAdapter } from "../adapters/drizzle";
 import { kyselyAdapter } from "../adapters/kysely";
 import { prismaAdapter } from "../adapters/prisma";
-import { AgentUsage, type AgentUsageClient } from "../fuma-db";
+import {
+  AgentUsage,
+  USAGE_SCHEMA_VERSION,
+  type AgentUsageClient,
+} from "../fuma-db";
 import { migrate } from "../migrate";
 import { importDrizzleSchema } from "../test/generated-schema";
 import { preparePrisma } from "../test/prisma";
@@ -40,6 +44,7 @@ async function withSchema(run: (pool: Pool, schema: string) => Promise<void>) {
 
 async function race(client: AgentUsageClient) {
   const ledger = createFumaLedger(client);
+  const now = new Date();
   const attempt = (userMessageId: string) => ({
     holdId: crypto.randomUUID(),
     subjectId: "arya",
@@ -47,7 +52,7 @@ async function race(client: AgentUsageClient) {
     userMessageId,
     operationId: userMessageId,
     trigger: "generate" as const,
-    now: new Date(),
+    now,
     pendingTtlMs: 60_000,
     quote: { hold: 10, budgets: [{ id: "month", limit: 100 }] },
   });
@@ -147,6 +152,15 @@ async function race(client: AgentUsageClient) {
     ],
   });
   const scope = { budgetId: "month", agent: "support", subjectId: "arya" };
+  const day = now.toISOString().slice(0, 10);
+  const daily = await ledger.breakdown({
+    ...scope,
+    by: "day",
+    from: new Date(now.getTime() - 1),
+    to: cutoff,
+  });
+  expect(daily.groups[0]?.key).toBe(day + "T00:00:00.000Z");
+  expect(daily.total.settledCredits).toBe(30);
   expect(await ledger.summary(scope)).toMatchObject({
     settledCredits: 30,
     counts: { released: 0, settled: 10 },
@@ -213,16 +227,83 @@ describe.runIf(connectionString)("PostgreSQL connection pool", () => {
     },
   );
 
+  let prepared: ReturnType<typeof preparePrisma> | undefined;
+  it("reads only the client schema when the pool defaults to a different tenant", async () => {
+    expect.hasAssertions();
+    const { prisma: module, sql } = await (prepared ??=
+      preparePrisma(provider));
+    await withSchema(async (pool, other) => {
+      await pool.query(sql.replaceAll('"public"', `"${other}"`));
+      await withSchema(async (tenantPool, schema) => {
+        await tenantPool.query(sql.replaceAll('"public"', `"${schema}"`));
+        await tenantPool.query(
+          "INSERT INTO private_dimah_agent_usage_settings VALUES ('version', $1)",
+          [USAGE_SCHEMA_VERSION],
+        );
+        const db = new Kysely({
+          dialect: new PostgresDialect({ pool }),
+        }).withSchema(schema);
+        const scoped = createFumaLedger(
+          AgentUsage.client(kyselyAdapter({ db, provider })),
+        );
+        const budgetId = "month";
+        await scoped.admit({
+          holdId: "one",
+          subjectId: "arya",
+          agent: "support",
+          userMessageId: "one",
+          operationId: "one",
+          trigger: "generate",
+          now: new Date(),
+          pendingTtlMs: 60_000,
+          quote: { hold: 7, budgets: [{ id: budgetId, limit: 10 }] },
+        });
+        expect(await scoped.summary({ budgetId })).toMatchObject({
+          reservedCredits: 7,
+        });
+        const { relations } = await importDrizzleSchema(provider, schema);
+        const orm = drizzle({ client: pool, relations });
+        const drizzleLedger = createFumaLedger(
+          AgentUsage.client(drizzleAdapter({ db: orm, provider })),
+        );
+        expect(await drizzleLedger.summary({ budgetId })).toMatchObject({
+          reservedCredits: 7,
+        });
+        const prisma = new module.PrismaClient({
+          adapter: new PrismaPg(pool, { schema }),
+        });
+        try {
+          for (const reportSchema of [undefined, schema]) {
+            const client = AgentUsage.client(
+              prismaAdapter({ prisma, provider, reportSchema }),
+            );
+            const ledger = createFumaLedger(client);
+            expect(
+              await ledger.breakdown({ budgetId, by: "agent" }),
+            ).toMatchObject({
+              groups: [{ key: "support", reservedCredits: 7 }],
+            });
+          }
+        } finally {
+          await prisma.$disconnect();
+        }
+      });
+    });
+  });
+
   it("serializes reservations through Prisma with generated PostgreSQL DDL", async () => {
     expect.hasAssertions();
-    const { prisma: module, sql } = await preparePrisma(provider);
+    const { prisma: module, sql } = await (prepared ??=
+      preparePrisma(provider));
     await withSchema(async (pool, schema) => {
       await pool.query(sql.replaceAll('"public"', `"${schema}"`));
       const prisma = new module.PrismaClient({
         adapter: new PrismaPg(pool, { schema }),
       });
       try {
-        const client = AgentUsage.client(prismaAdapter({ prisma, provider }));
+        const client = AgentUsage.client(
+          prismaAdapter({ prisma, provider, reportSchema: schema }),
+        );
         await race(client);
         await pool.query(
           "INSERT INTO private_dimah_agent_usage_settings VALUES ('version', '1.0.0')",

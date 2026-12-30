@@ -141,7 +141,14 @@ function bucket(value: Date | undefined, unit: TimeUnit) {
   return start.toISOString();
 }
 
+export interface ReportRow extends Metrics {
+  key: string | null;
+  count: number;
+  unreported: number;
+}
+
 interface HistoryStore {
+  report?(query: HistoryQuery, by?: BreakdownInput["by"]): Promise<ReportRow[]>;
   positions(
     input: HistoryQuery,
     after: Position | undefined,
@@ -250,14 +257,13 @@ function emptySummary(budgetId: string): UsageSummary {
   };
 }
 
-function addToSummary(summary: UsageSummary, row: Metrics) {
-  summary.counts[row.status]++;
+function addToSummary(summary: UsageSummary, row: ReportRow) {
+  summary.counts[row.status] = asNumber(summary.counts[row.status] + row.count);
   if (row.status === "settled") {
     summary.settledCredits = asNumber(
       summary.settledCredits + asNumber(row.settledCredits),
     );
-    if (row.inputTokens === null && row.outputTokens === null)
-      summary.unreported++;
+    summary.unreported = asNumber(summary.unreported + row.unreported);
     for (const field of tokenFields) {
       if (row[field] !== null)
         summary[field] = asNumber((summary[field] ?? 0) + row[field]);
@@ -282,6 +288,35 @@ export function historyApi(store: HistoryStore): HistoryApi {
     }
   }
 
+  async function* reportRows(
+    query: HistoryQuery,
+    by?: BreakdownInput["by"],
+  ): AsyncGenerator<ReportRow> {
+    if (store.report) {
+      yield* await store.report(query, by);
+      return;
+    }
+    const dimension = timeUnit(by) ? "createdAt" : by;
+    for await (const ids of batches(query, 500)) {
+      for (const row of await store.metrics(ids, query, dimension)) {
+        const key = !by
+          ? null
+          : timeUnit(by)
+            ? bucket(row.createdAt, by)
+            : row[by];
+        if (key === undefined) throw usageError("STORE_UNAVAILABLE");
+        yield {
+          ...row,
+          key,
+          count: 1,
+          unreported: Number(
+            row.inputTokens === null && row.outputTokens === null,
+          ),
+        };
+      }
+    }
+  }
+
   async function summarize(input: SummaryInput, by?: BreakdownInput["by"]) {
     const query = filters(input);
     if (query.budgetId === undefined)
@@ -289,32 +324,27 @@ export function historyApi(store: HistoryStore): HistoryApi {
     const total = emptySummary(query.budgetId);
     const groups = new Map<string, UsageGroup>();
     let unattributed: UsageSummary | undefined;
-    const dimension = timeUnit(by) ? "createdAt" : by;
-    // Narrow metrics rows allow larger batches than full snapshots. Keep the
-    // ID list under SQLite parameter limits and compute both totals in one pass.
-    for await (const ids of batches(query, 500)) {
-      for (const row of await store.metrics(ids, query, dimension)) {
-        addToSummary(total, row);
-        if (!by) continue;
-        const key = timeUnit(by) ? bucket(row.createdAt, by) : row[by];
-        if (key === null && (by === "modelId" || by === "provider")) {
-          unattributed ??= emptySummary(query.budgetId);
-          addToSummary(unattributed, row);
-          continue;
-        }
-        if (
-          typeof key !== "string" ||
-          ((by === "agent" || by === "subjectId") && !isUsageId(key)) ||
-          (by === "source" && key !== "chat" && key !== "job")
-        )
-          throw usageError("STORE_UNAVAILABLE");
-        let group = groups.get(key);
-        if (!group) {
-          group = { key, ...emptySummary(query.budgetId) };
-          groups.set(key, group);
-        }
-        addToSummary(group, row);
+    for await (const row of reportRows(query, by)) {
+      addToSummary(total, row);
+      if (!by) continue;
+      const { key } = row;
+      if (key === null && (by === "modelId" || by === "provider")) {
+        unattributed ??= emptySummary(query.budgetId);
+        addToSummary(unattributed, row);
+        continue;
       }
+      if (
+        typeof key !== "string" ||
+        ((by === "agent" || by === "subjectId") && !isUsageId(key)) ||
+        (by === "source" && key !== "chat" && key !== "job")
+      )
+        throw usageError("STORE_UNAVAILABLE");
+      let group = groups.get(key);
+      if (!group) {
+        group = { key, ...emptySummary(query.budgetId) };
+        groups.set(key, group);
+      }
+      addToSummary(group, row);
     }
     return { total, groups, unattributed };
   }

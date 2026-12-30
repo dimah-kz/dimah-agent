@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
     "fumadb",
     "mcp-handler",
     "@modelcontextprotocol/server",
+    "@dimah-agent/rate-limit",
     "@dimah-agent/server",
     "@dimah-agent/usage",
   ],

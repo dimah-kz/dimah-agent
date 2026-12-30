@@ -244,11 +244,21 @@ Build in this order. Do not start a later row while the row above does not work.
 - Keep rou3 on the same compatible line as better-call. Use it for plugin POST overlap checks and method lookup until [better-call#266](https://github.com/better-auth/better-call/issues/266) provides that API. The lookup must never execute handlers or read the request body.
 - Derive parameter types from better-call's `InferParam`. Normalize named modifiers for inference only until [better-call#267](https://github.com/better-auth/better-call/issues/267) is resolved. Leave registered patterns intact.
 
-## Open
-
-### Turn reliability and controls
+### Turn reliability and controls for 0.5.0
 
 - Complete all admission checks before one exclusive commitAdmission hook marks a reservation liable. Never detach a write from cleanup. A timed-out connection can only close, never reach policy or the SDK. Keep the existing SDK timeout separate from the optional setup deadline.
 - Jobs may save a validated result in app storage before settlement. Saving cannot waive the charge. The app reads results by operation identity and checks getOperation on retry. Never save generated content in usage.
 - Request frequency is independent of credit cost and concurrency. The same user and organization limits apply to chat and jobs even without a ledger. A separate rate-limit plugin checks all windows atomically using the app's Kysely database, with a test-only memory store. Keep the server database-free and the usage schema unchanged.
 - Limit expiry work across both states. Report retained usage by configured model, provider or UTC admission bucket without guessing per-step prices. Preserve missing fields and exact admission identity.
+
+### Tool access, cost controls and reports for 0.6.0
+
+- Give `connect` and `policy` the same source, trigger and operation identity as admission. Keep authorization before trusted history. Only expose the final continuation key to tool setup.
+- Provide a server testing entry that exercises the real handler and job path with AI SDK test models.
+- Opt in to a usage stop condition for completed steps. Only opt-in pricing functions may be called for intermediate estimates. The SDK owns loop termination. A step can exceed a quote and incurred usage still settles once.
+- Aggregate retained history in the database with bound filters, preserving nulls, safe integers, UTC groups and exact membership. Keep the memory implementation as a reference. No new schema or endpoint.
+- Demonstrate job recovery, narrower tool access, shared rate limits and credit changes in the local Next.js app.
+
+## Open
+
+No pending design decisions.

@@ -50,19 +50,26 @@ type PricingContext<Subject extends AgentSubject, Context> = Pick<
   | "provider"
 >;
 
+type PriceInput<S extends AgentSubject, C> = PricingContext<S, C> &
+  Pick<SettleContext, "usage" | "steps"> & { pricingVersion?: string };
+
 export type UsageOptions<
   Subject extends AgentSubject = AgentSubject,
   Context = unknown,
 > = StorageOptions & {
-  toCredits: (
-    input: PricingContext<Subject, Context> &
-      Pick<SettleContext<Subject, Context>, "usage" | "steps"> & {
-        pricingVersion?: string;
-      },
-  ) => number | Promise<number>;
+  toCredits: (input: PriceInput<Subject, Context>) => number | Promise<number>;
   quote: (
     input: PricingContext<Subject, Context> & { abortSignal?: AbortSignal },
   ) => UsageQuote | Promise<UsageQuote>;
+  /** Opt in to pricing completed steps before the SDK starts another step.
+   * toCredits must be pure. Final settlement still uses the provider report. */
+  stopWhen?: (
+    input: PriceInput<Subject, Context> & {
+      heldCredits: number;
+      spentCredits: number;
+      abortSignal?: AbortSignal;
+    },
+  ) => boolean | PromiseLike<boolean>;
   /** Successful turn with neither input nor output tokens reported. Defaults to "hold". */
   unreportedUsage?: "hold" | "toCredits";
   /** Persist the reported usage for a trusted settlement retry, even if pricing failed. */
@@ -109,6 +116,9 @@ export function usage<
 >(options: UsageOptions<Subject, Context>): UsagePlugin<Subject, Context> {
   const pendingTtlMs = options.pendingTtlMs ?? DEFAULT_PENDING_TTL_MS;
   const liableTtlMs = options.liableTtlMs ?? DEFAULT_LIABLE_TTL_MS;
+  const stopWhen = options.stopWhen;
+  if (stopWhen !== undefined && typeof stopWhen !== "function")
+    throw new TypeError("Expected a usage stop condition.");
   const unreported = options.unreportedUsage ?? "hold";
   if (unreported !== "hold" && unreported !== "toCredits") {
     throw new RangeError('unreportedUsage must be "hold" or "toCredits".');
@@ -139,6 +149,38 @@ export function usage<
     string,
     Pick<UsageQuote, "hold" | "pricingVersion">
   >();
+
+  function quoted(attemptId: string) {
+    const quote = pricing.get(attemptId);
+    if (!quote)
+      throw usageError("STORE_UNAVAILABLE", "The turn quote is unavailable.");
+    return quote;
+  }
+
+  async function price(
+    ctx: SettleContext<Subject, Context>,
+    quote: ReturnType<typeof quoted>,
+    tokens = tokenCounts(ctx.usage),
+  ) {
+    // A negative step can be hidden by a larger positive count in the total.
+    validateTokens(tokens);
+    for (const step of ctx.steps) validateTokens(tokenCounts(step.usage));
+    if (
+      ctx.usage.inputTokens === undefined &&
+      ctx.usage.outputTokens === undefined &&
+      unreported === "hold"
+    )
+      return quote.hold;
+    return assertCredits(
+      await options.toCredits({
+        ...pricingContext(ctx),
+        pricingVersion: quote.pricingVersion,
+        usage: ctx.usage,
+        steps: ctx.steps,
+      }),
+      "toCredits",
+    );
+  }
 
   const api: UsageApi = {
     async getOperation({ subjectId, agent, trigger, operationId }) {
@@ -238,39 +280,30 @@ export function usage<
       async commitAdmission(ctx) {
         await ledger.markLiable(reservation(ctx), liableTtlMs);
       },
+      stopWhen:
+        stopWhen &&
+        (async (ctx) => {
+          const quote = quoted(ctx.attemptId);
+          ctx.abortSignal?.throwIfAborted();
+          const spentCredits = await price(ctx, quote);
+          ctx.abortSignal?.throwIfAborted();
+          return stopWhen({
+            ...pricingContext(ctx),
+            spentCredits,
+            heldCredits: quote.hold,
+            pricingVersion: quote.pricingVersion,
+            steps: ctx.steps,
+            usage: ctx.usage,
+            abortSignal: ctx.abortSignal,
+          });
+        }),
       async settle(ctx) {
-        const quote = pricing.get(ctx.attemptId);
+        const quote = quoted(ctx.attemptId);
         pricing.delete(ctx.attemptId);
-        if (!quote)
-          throw usageError(
-            "STORE_UNAVAILABLE",
-            "The turn quote is unavailable.",
-          );
-        const tokens = {
-          inputTokens: ctx.usage.inputTokens,
-          outputTokens: ctx.usage.outputTokens,
-          cacheReadTokens: ctx.usage.inputTokenDetails.cacheReadTokens,
-          cacheWriteTokens: ctx.usage.inputTokenDetails.cacheWriteTokens,
-          reasoningTokens: ctx.usage.outputTokenDetails.reasoningTokens,
-        };
+        const tokens = tokenCounts(ctx.usage);
         let credits: number | undefined;
         try {
-          validateTokens(tokens);
-          const missing =
-            tokens.inputTokens === undefined &&
-            tokens.outputTokens === undefined;
-          credits =
-            missing && unreported === "hold"
-              ? quote.hold
-              : assertCredits(
-                  await options.toCredits({
-                    ...pricingContext(ctx),
-                    pricingVersion: quote.pricingVersion,
-                    usage: ctx.usage,
-                    steps: ctx.steps,
-                  }),
-                  "toCredits",
-                );
+          credits = await price(ctx, quote, tokens);
           const result = await ledger.settle({
             ...reservation(ctx),
             credits,
@@ -339,6 +372,16 @@ function pricingContext<Subject extends AgentSubject, Context>({
     operationId,
     provider,
     modelId,
+  };
+}
+
+function tokenCounts(usage: SettleContext["usage"]) {
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.inputTokenDetails.cacheReadTokens,
+    cacheWriteTokens: usage.inputTokenDetails.cacheWriteTokens,
+    reasoningTokens: usage.outputTokenDetails.reasoningTokens,
   };
 }
 

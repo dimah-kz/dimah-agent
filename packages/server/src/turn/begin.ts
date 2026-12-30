@@ -28,6 +28,21 @@ import { sdkSettings } from "./settings";
 import { setupDeadline, lookup, connectTools } from "./setup";
 import { admit, commitAdmission } from "./hooks";
 
+export type SetupContext<S extends AgentSubject, C> = Pick<
+  TurnContext<S, C>,
+  "subject" | "context" | "agent" | "trigger"
+> & { readonly abortSignal: AbortSignal };
+
+/** Operation identity is final only after trusted history has been prepared. */
+export type ToolContext<
+  S extends AgentSubject = AgentSubject,
+  C = undefined,
+> = SetupContext<S, C> &
+  Pick<
+    TurnContext<S, C>,
+    "source" | "attemptId" | "userMessageId" | "operationId"
+  >;
+
 export interface AgentDefinition<
   Subject extends AgentSubject = AgentSubject,
   Context = undefined,
@@ -51,29 +66,17 @@ export interface AgentDefinition<
   /** Separate deadline for authorization, admission and tool setup. */
   setupTimeoutMs?: number;
   /** Check access before preparing history, reserving credits or opening tools. */
-  authorize?: (ctx: {
-    subject: Subject;
-    context: Context;
-    agent: string;
-    abortSignal: AbortSignal;
-    trigger: TurnTrigger;
-    request?: Request;
-  }) => boolean | Promise<boolean>;
+  authorize?: (
+    ctx: SetupContext<Subject, Context> & { request?: Request },
+  ) => boolean | Promise<boolean>;
   /** Chat only. Return trusted history ending in the same user turn. */
   prepareMessages?: PrepareMessages<Subject, Context>;
-  connect?: (ctx: {
-    subject: Subject;
-    context: Context;
-    agent: string;
-    abortSignal: AbortSignal;
-    request?: Request;
-  }) => Promise<AgentConnection> | AgentConnection;
-  policy?: (ctx: {
-    subject: Subject;
-    context: Context;
-    agent: string;
-    abortSignal: AbortSignal;
-  }) => Promise<AgentPolicy> | AgentPolicy;
+  connect?: (
+    ctx: ToolContext<Subject, Context> & { request?: Request },
+  ) => Promise<AgentConnection> | AgentConnection;
+  policy?: (
+    ctx: ToolContext<Subject, Context>,
+  ) => Promise<AgentPolicy> | AgentPolicy;
   prepareStep?: PrepareStepFunction<ToolSet>;
 }
 
@@ -238,7 +241,15 @@ export async function begin<Subject extends AgentSubject, Context>(
     // Approved tool executions may start even earlier than the first model call.
     const settings = {
       ...prompt,
-      ...sdkSettings(agent, attempt, tools, completed, markStarted),
+      ...sdkSettings({
+        agent,
+        attempt,
+        tools,
+        completed,
+        markStarted,
+        plugins: admitted,
+        ctx,
+      }),
       allowSystemInMessages: input.mode === "stream" && !!agent.prepareMessages,
     };
     attempt.phase = "provider";
@@ -267,7 +278,7 @@ export async function begin<Subject extends AgentSubject, Context>(
 
     let reported = false;
     const reportStreamFailure = (error: unknown) => {
-      if (!reported) attempt.report(error);
+      if (!reported) attempt.report(error, attempt.phase, attempt.pluginId);
       reported = true;
     };
     const result = streamText({

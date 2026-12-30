@@ -93,6 +93,9 @@ An agent starts with no tools. To let customers look up orders and staff
 issue refunds, load both tools in `connect` and choose which ones to allow
 in [`policy`](https://agent.dimah.dev/docs/tools). The server checks that
 list on every step. Each tool still checks access to the specific order.
+Use `source` in both callbacks to skip the connection and return an empty
+list for the summary job. [Test both paths](https://agent.dimah.dev/docs/testing)
+with a local model.
 
 ## Packages
 

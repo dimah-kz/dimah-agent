@@ -114,7 +114,12 @@ pass an [output schema](https://agent.dimah.dev/docs/generate#structured-output)
 An agent starts with no tools. Load tools in `connect` and return the
 names each caller may use in `policy`. For example, a customer can look
 up an order and a support rep can also issue a refund. The server
-enforces that choice on every model step.
+enforces that choice on every model step. Use `source` and `trigger` in
+both callbacks to [limit jobs or regenerations](https://agent.dimah.dev/docs/tools#use-different-tools-for-chat-and-jobs).
+
+Test the same callbacks on both paths with
+[`createTestAgent`](https://agent.dimah.dev/docs/testing) from
+`@dimah-agent/server/testing`. The default model runs locally.
 
 | Task                                          | Where to start                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------ |

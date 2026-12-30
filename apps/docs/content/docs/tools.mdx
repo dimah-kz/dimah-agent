@@ -34,6 +34,46 @@ Here `orderTools` and `canRefund` are functions you write. Register
 `support` under `agents: { support }` on your [server instance](/docs/agents).
 For remote tools, [open an MCP connection](/docs/mcp) in `connect`.
 
+## Use different tools for chat and jobs
+
+```ts
+const sharedSupport = {
+  ...support,
+  connect: ({ source, subject }) => ({
+    tools: source === "job" ? {} : orderTools(subject.id),
+  }),
+  async policy({ source, trigger, subject }) {
+    if (source === "job") return { tools: [] };
+    if (trigger === "regenerate-message" || !(await canRefund(subject.id))) {
+      return { tools: ["lookupOrder"] };
+    }
+    return { tools: ["lookupOrder", "issueRefund"] };
+  },
+} satisfies AgentDefinition;
+```
+
+Here a [summary job](/docs/generate) runs without opening order tools.
+A new answer to an existing question can look up the order. Only a
+rep with refund access can use the refund tool on a fresh message or
+a [verified continuation](/docs/chat-history#continue-a-tool-call).
+
+Both callbacks receive a `ToolContext` from `@dimah-agent/server`.
+It contains `subject`, `agent`, trusted `context`, `abortSignal` and the
+fields below. Only `connect` also receives the optional HTTP `request`.
+
+| Field           | Value                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `source`        | `"chat"` for the HTTP handler or `"job"` for `api.generate`.                                                                   |
+| `trigger`       | `submit-message`, `regenerate-message`, `continue` or `generate`.                                                              |
+| `userMessageId` | Last user message ID, or the job key.                                                                                          |
+| `operationId`   | Stable [operation ID](/docs/usage/holds#retry-or-start-a-new-operation). For a continuation this comes from `prepareMessages`. |
+| `attemptId`     | A new server ID on each attempt, including retries.                                                                            |
+
+Use these IDs to correlate records. Check ownership separately because
+the browser can choose message and regeneration IDs. `authorize` runs
+before the app verifies a continuation and can still restrict the entire
+agent by trigger.
+
 ## Check the order inside the tool
 
 A customer who can call `lookupOrder` still needs permission to see the

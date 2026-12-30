@@ -75,7 +75,9 @@ export function demoModel() {
         content: [
           {
             type: "text",
-            text: "The support agent searched the repository through MCP. Credits settle from this turn's usage.",
+            text: hasSearchTool(options)
+              ? "The repository search found a credit hold."
+              : "The customer asked about credit holds. Support explained how a reservation settles against reported usage.",
           },
         ],
         finishReason: { unified: "stop", raw: "stop" },

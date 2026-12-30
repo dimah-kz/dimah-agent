@@ -80,6 +80,11 @@ export async function connectTools<S extends AgentSubject, C>(
     subject: ctx.subject,
     context: ctx.context,
     agent: ctx.agent,
+    source: ctx.source,
+    trigger: ctx.trigger,
+    attemptId: ctx.attemptId,
+    operationId: ctx.operationId,
+    userMessageId: ctx.userMessageId,
     abortSignal,
   };
   const connection = connect

@@ -23,8 +23,14 @@ export function drizzleSchemaCode(provider: DrizzleProvider): string {
  */
 export async function importDrizzleSchema(
   provider: DrizzleProvider,
+  schema?: string,
 ): Promise<{ relations: never }> {
-  const code = drizzleSchemaCode(provider);
+  const generated = drizzleSchemaCode(provider);
+  const code = schema
+    ? generated
+        .replaceAll("pgTable(", `pgSchema(${JSON.stringify(schema)}).table(`)
+        .replace("import { pgTable,", "import { pgSchema,")
+    : generated;
   const hash = createHash("sha256").update(code).digest("hex").slice(0, 12);
   const file = join(GENERATED_DIR, `drizzle-${provider}-${hash}.ts`);
   if (!existsSync(file)) {

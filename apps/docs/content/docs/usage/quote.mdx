@@ -132,7 +132,7 @@ const priceSteps: UsageOptions["toCredits"] = ({ steps, pricingVersion }) =>
 
 `pricingVersion` comes from this attempt's quote, so a change to your
 prices during generation doesn't have to affect the user. The plugin
-calls `toCredits` once. Price either the aggregate `usage` or the
+calls `toCredits` once by default. Price either the aggregate `usage` or the
 individual steps to avoid counting the same tokens twice.
 
 Each entry in `steps` is a `StepUsage` from `@dimah-agent/server`.
@@ -149,6 +149,36 @@ Both `quote` and `toCredits` receive `subject`, [`context`](/docs/agents#trusted
 A string model has no explicit provider. [History](/docs/usage/history)
 stores the configured model and aggregate counts. Save the step breakdown
 in your app if you need it later.
+
+## Stop before another model step
+
+```ts
+usage({
+  client,
+  ...pricing,
+  canReadBudget,
+  stopWhen: ({ spentCredits, heldCredits }) => spentCredits >= heldCredits,
+});
+```
+
+The SDK checks this condition when it could continue the tool loop.
+If the first two steps cost 120 and 95 credits against a 200-credit
+hold, the agent stops before step three and settles 215 credits.
+The current step can finish its tools and exceed the hold. A stopped
+turn can end on a tool result without a final text answer.
+
+`spentCredits` estimates the full cost so far. `heldCredits` is the
+original reservation on each budget. The callback also receives the
+same pricing context, `pricingVersion`, cumulative `usage`, ordered
+`steps` and an optional `abortSignal`. It can return a boolean or a
+promise. The agent's own [stop conditions](/docs/tools#stop-after-a-tool-call)
+and step ceiling still apply.
+
+With this option, keep `toCredits` deterministic and free of side
+effects. Each check can call it for all completed steps, and settlement
+prices the final report separately. The missing-count rule below applies
+to estimates too. Only settlement writes the charge. A failed check
+prevents another step and the server still settles reported work.
 
 ## Missing token counts
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createTestAgent } from "@dimah-agent/server/testing";
 import { rateLimit } from "@dimah-agent/rate-limit";
 import { createMemoryRateLimitStore } from "@dimah-agent/rate-limit/testing";
 import {
@@ -20,6 +21,42 @@ import { Output } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 
 const subject = { id: "arya", orgId: "team", plan: "pro" };
+const harness = createTestAgent({
+  subject,
+  context: { ticketId: "123" },
+  agent: {
+    connect({ context, source, userMessageId, attemptId }) {
+      assert.equal(context.ticketId, "123");
+      assert.equal(source, "chat");
+      assert.equal(userMessageId, "u");
+      assert(attemptId);
+      return { tools: {} };
+    },
+    policy({ subject, operationId, trigger }) {
+      assert.equal(subject.plan, "pro");
+      assert.equal(trigger, "submit-message");
+      assert.equal(operationId, "u");
+      return { tools: [] };
+    },
+  },
+  plugins: [
+    usage({
+      ledger: createMemoryLedger(),
+      canReadBudget: () => false,
+      quote: () => ({ hold: 10, budgets: [{ id: "example", limit: 10 }] }),
+      toCredits: () => 5,
+      stopWhen: ({ spentCredits, heldCredits }) => spentCredits >= heldCredits,
+    }),
+  ],
+});
+const chat = await harness.chat({
+  messages: [{ role: "user", id: "u", parts: [{ type: "text", text: "hi" }] }],
+});
+assert.equal(chat.status, 200);
+await chat.text();
+assert.equal(harness.model.doStreamCalls.length, 1);
+assert.equal((await harness.agents.usage.budget({ id: "example" })).used, 5);
+
 const agents = dimahAgent({
   resolveSubject: async ({ request }) =>
     request.headers.has("cookie") ? subject : null,
