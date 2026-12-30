@@ -204,7 +204,7 @@ export function fumaHistory(
       });
     },
 
-    metrics(ids, query) {
+    metrics(ids, query, by) {
       return withStore(async (db) => {
         const rows = await db.findMany("usageHold", {
           select: [
@@ -212,10 +212,13 @@ export function fumaHistory(
             "reservedCredits",
             "settledCredits",
             ...tokenFields,
+            ...(by ? [by] : []),
           ],
           where: holdWhere(query, ids),
         });
-        return rows.map(metrics);
+        return by
+          ? rows.map((row) => ({ ...metrics(row), [by]: row[by] }))
+          : rows.map(metrics);
       });
     },
 

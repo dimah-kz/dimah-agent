@@ -27,6 +27,9 @@ export type {
   HoldPage,
   SummaryInput,
   UsageSummary,
+  BreakdownInput,
+  UsageGroup,
+  UsageBreakdown,
   PruneHistoryInput,
   HistoryApi,
 } from "./store/history";

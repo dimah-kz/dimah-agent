@@ -183,6 +183,7 @@ export function usage<
     getHold: (input) => ledger.getHold(input),
     listHolds: (input) => ledger.listHolds(input),
     summary: (input) => ledger.summary(input),
+    breakdown: (input) => ledger.breakdown(input),
     pruneHistory: (input) => ledger.pruneHistory(input),
     async budget({ id }) {
       if (!isUsageId(id)) throw new RangeError("Invalid budget id.");

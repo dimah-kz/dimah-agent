@@ -83,7 +83,7 @@ export const GET = agents.handler;
 - `handler(request) → Response`. better-call routes `POST {basePath}/:agent`. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
 - `agents.routes` lists the routes the handler serves at runtime.
 - `api.generate({ agent, subject, prompt, idempotencyKey })` is the in-process call for a job. It uses the same begin path as `handler`. A job must not fake a `Request` and must not call `streamText` on its own.
-- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getOperation`, `getHold`, `listHolds`, `summary` and `pruneHistory` in server code. Only `budget` has an HTTP route.
+- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getOperation`, `getHold`, `listHolds`, `summary`, `breakdown` and `pruneHistory` in server code. Only `budget` has an HTTP route.
 - The browser stays on `useChat`.
 
 `connect` attaches the MCP credential. The library does not see a raw token and does not store one. `policy` returns the allow-list. The server deletes every other tool before the model call. `activeTools` alone is not enough: `prepareStep` can turn a tool back on in a later step. If the app supplies `prepareStep`, the server wraps it and intersects the allow-list on every step.
@@ -196,6 +196,7 @@ Build in this order. Do not start a later row while the row above does not work.
 
 - `summary` and `listHolds` accept optional exact `agent` and `subjectId` filters. Combine them with the admission time window and budget membership. A summary still requires one budget. Only the list accepts a status and pagination.
 - Use the same retained attempts for totals and pages. Advance internal scans across batches with no matches and resume public pages after the last returned attempt. Filters leave balances, admission and access checks unchanged.
+- `breakdown` takes the same filters as `summary` and groups one budget by `agent`, `subjectId` or `source` (chat or job). Compute the total and all group summaries in the same pass over retained attempts. Order groups by settled credits, then reserved credits, both descending, then exact key ascending.
 
 ### Operation lookup
 

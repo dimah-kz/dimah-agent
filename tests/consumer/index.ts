@@ -7,9 +7,11 @@ import {
 } from "@dimah-agent/server";
 import {
   usage,
+  type BreakdownInput,
   type OperationKey,
   type OperationSnapshot,
   type SummaryInput,
+  type UsageBreakdown,
 } from "@dimah-agent/usage";
 import { createMemoryLedger } from "@dimah-agent/usage/testing";
 import { Output } from "ai";
@@ -151,6 +153,20 @@ const scope: SummaryInput = {
   subjectId: subject.id,
 };
 assert.equal((await agents.usage.summary(scope)).settledCredits, 2);
+const members: BreakdownInput = {
+  budgetId: subject.orgId,
+  agent: "summary",
+  by: "subjectId",
+};
+const report: UsageBreakdown = await agents.usage.breakdown(members);
+assert.equal(report.total.settledCredits, 4);
+assert.deepEqual(
+  report.groups.map(({ key, settledCredits }) => [key, settledCredits]),
+  [
+    ["arya", 2],
+    ["dara", 2],
+  ],
+);
 const page = await agents.usage.listHolds({ ...scope, status: "settled" });
 assert.deepEqual(
   page.holds.map(({ id }) => id),

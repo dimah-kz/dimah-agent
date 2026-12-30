@@ -1,9 +1,17 @@
 ---
 title: Usage history
 metaTitle: Inspect charges, summarize usage, and prune history
-description: Look up a charge, filter a shared budget by agent or subject, and prune old attempts while keeping retry protection.
+description: Look up a charge, break down a shared budget by agent, subject, or source, and prune old attempts while keeping retry protection.
 keywords:
-  [getHold, getOperation, listHolds, usage summary, subjectId, pruneHistory]
+  [
+    getHold,
+    getOperation,
+    listHolds,
+    usage summary,
+    breakdown,
+    subjectId,
+    pruneHistory,
+  ]
 icon: ListClock
 ---
 
@@ -152,6 +160,45 @@ A token sum is `null` if no settlement supplied that field. Reports scan
 retained history in batches, so they can reflect changes during the scan.
 For the current balance, use [`budget`](/docs/usage/budgets). It includes
 charges whose details you've pruned.
+
+## Break down a shared budget
+
+To see which team members spent the most credits on `support`, group
+the agent's usage by subject.
+
+```ts
+const { total, groups } = await agents.usage.breakdown({
+  budgetId,
+  agent: "support",
+  by: "subjectId",
+  from: new Date("2026-12-01T00:00:00Z"),
+  to: new Date("2027-01-01T00:00:00Z"),
+});
+
+const topMembers = groups.slice(0, 5).map((group) => ({
+  userId: group.key,
+  credits: group.settledCredits,
+}));
+```
+
+Pass the same filters as [`summary`](#summarize-a-budget) and choose one
+field for `by`.
+
+| `by`          | `group.key`                            |
+| ------------- | -------------------------------------- |
+| `"agent"`     | The registered agent name.             |
+| `"subjectId"` | The subject ID recorded at admission.  |
+| `"source"`    | `"chat"` for chat or `"job"` for jobs. |
+
+`total` and every group have the same fields as [`summary`](#summarize-a-budget).
+The plugin calculates them in one pass over the same attempts. Groups
+sort by settled credits, then reserved credits, both highest first.
+Ties sort by key in ascending order.
+
+The report returns every matching group. An empty window gives you
+an empty array and a zero total with `null` token counts. For large
+teams, use `from` and `to` to narrow the scan. The server keeps one
+summary in memory per distinct key.
 
 ## Prune closed attempts
 

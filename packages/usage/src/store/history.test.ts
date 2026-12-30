@@ -230,7 +230,11 @@ async function checkFilters(ledger: UsageStore) {
     },
   });
   const settled = turn("a");
-  const otherSubject = { ...turn("b"), subjectId: scope.subjectId.trim() };
+  const otherSubject = {
+    ...turn("b"),
+    subjectId: scope.subjectId.trim(),
+    trigger: "submit-message" as const,
+  };
   const otherAgent = { ...turn("c"), agent: "Support" };
   for (const attempt of [settled, otherSubject, otherAgent]) {
     await ledger.admit(attempt);
@@ -289,6 +293,48 @@ async function checkFilters(ledger: UsageStore) {
     inputTokens: null,
     outputTokens: null,
   });
+  const team = { budgetId: scope.budgetId, from, to };
+  const byAgent = await ledger.breakdown({ ...team, by: "agent" });
+  expect(byAgent.total).toEqual(await ledger.summary(team));
+  expect(byAgent.groups).toEqual([
+    {
+      key: scope.agent,
+      ...(await ledger.summary({ ...team, agent: scope.agent })),
+    },
+    {
+      key: otherAgent.agent,
+      ...(await ledger.summary({ ...team, agent: otherAgent.agent })),
+    },
+  ]);
+  const byMember = await ledger.breakdown({
+    ...team,
+    agent: scope.agent,
+    by: "subjectId",
+  });
+  expect(byMember.groups).toMatchObject([
+    {
+      key: otherSubject.subjectId,
+      settledCredits: 12,
+      inputTokens: null,
+      outputTokens: null,
+      unreported: 1,
+    },
+    {
+      key: scope.subjectId,
+      counts: { pending: 0, liable: 1, settled: 1, released: 1 },
+      reservedCredits: 10,
+      settledCredits: 6,
+      outputTokens: 0,
+      unreported: 0,
+    },
+  ]);
+  expect(await ledger.breakdown({ ...team, by: "source" })).toMatchObject({
+    total: byAgent.total,
+    groups: [
+      { key: "chat", settledCredits: 12, reservedCredits: 0 },
+      { key: "job", settledCredits: 9, reservedCredits: 10 },
+    ],
+  });
   expect(await ledger.budget("team")).toMatchObject({ used: 41 });
 
   const ids = async (input: ListHoldsInput) =>
@@ -309,6 +355,18 @@ async function checkFilters(ledger: UsageStore) {
   );
   await ledger.pruneHistory({ before: new Date(Date.now() + 1000) });
   expect(await ids(scope)).toEqual(["f", "d"]);
+  const retained = await ledger.breakdown({ ...scope, by: "source" });
+  expect(retained.groups).toEqual([{ key: "job", ...retained.total }]);
+  expect(
+    await ledger.breakdown({
+      ...team,
+      by: "agent",
+      subjectId: otherSubject.subjectId,
+    }),
+  ).toMatchObject({
+    total: { settledCredits: 0, reservedCredits: 0, inputTokens: null },
+    groups: [],
+  });
   expect(await ledger.summary(scope)).toMatchObject({
     counts: { pending: 1, liable: 1, settled: 0, released: 0 },
     reservedCredits: 20,
@@ -385,6 +443,20 @@ it("paginates sparse budget matches across empty batches at the same timestamp",
       reservedCredits: 2,
       counts: { pending: 2 },
     });
+    expect(
+      await ledger.breakdown({ budgetId: scope.budgetId, by: "agent" }),
+    ).toMatchObject({
+      total: { reservedCredits: 202 },
+      groups: [
+        { key: "support", reservedCredits: 102 },
+        { key: "sales", reservedCredits: 100 },
+      ],
+    });
+    expect(await ledger.breakdown({ ...scope, by: "subjectId" })).toMatchObject(
+      {
+        groups: [{ key: "arya", reservedCredits: 2 }],
+      },
+    );
   } finally {
     await close();
   }
@@ -412,6 +484,14 @@ it("validates pagination, windows and cleanup before touching history", async ()
   await expect(
     // @ts-expect-error A subject alone cannot select a budget for a report.
     ledger.summary({ subjectId: "arya" }),
+  ).rejects.toThrow(RangeError);
+  await expect(
+    // @ts-expect-error Grouping cannot expose other stored fields.
+    ledger.breakdown({ budgetId: "team", by: "metadata" }),
+  ).rejects.toThrow(RangeError);
+  await expect(
+    // @ts-expect-error A breakdown requires a single budget.
+    ledger.breakdown({ by: "agent" }),
   ).rejects.toThrow(RangeError);
   await expect(
     ledger.summary({ budgetId: "a", from: new Date(1), to: new Date(1) }),

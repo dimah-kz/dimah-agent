@@ -1,6 +1,6 @@
 import type { TurnTrigger } from "@dimah-agent/server";
 import { isUsageId } from "../schema/identifiers";
-import { asNumber } from "./credits";
+import { asNumber, usageError } from "./credits";
 import type { BudgetQuote, UsageMetadata } from "./ledger";
 
 const statuses = ["pending", "liable", "settled", "released"] as const;
@@ -81,6 +81,22 @@ export interface UsageSummary extends Tokens {
   unreported: number;
 }
 
+export interface BreakdownInput extends SummaryInput {
+  /** Group retained attempts by agent, subject ID, or chat versus job. */
+  by: "agent" | "subjectId" | "source";
+}
+
+export interface UsageGroup extends UsageSummary {
+  /** Exact value of the requested field at admission. */
+  key: string;
+}
+
+export interface UsageBreakdown {
+  total: UsageSummary;
+  /** Highest settled credits first, then highest reserved credits, then key. */
+  groups: UsageGroup[];
+}
+
 export interface PruneHistoryInput {
   /** Exclusive close time. Open holds and budget balances are never pruned. */
   before: Date;
@@ -91,6 +107,7 @@ export interface HistoryApi {
   getHold(input: { id: string }): Promise<HoldSnapshot | null>;
   listHolds(input?: ListHoldsInput): Promise<HoldPage>;
   summary(input: SummaryInput): Promise<UsageSummary>;
+  breakdown(input: BreakdownInput): Promise<UsageBreakdown>;
   pruneHistory(input: PruneHistoryInput): Promise<{ pruned: number }>;
 }
 
@@ -103,7 +120,11 @@ interface HistoryStore {
     limit: number,
   ): Promise<Position[]>;
   read(ids: string[], query?: HistoryQuery): Promise<HoldSnapshot[]>;
-  metrics(ids: string[], query: HistoryQuery): Promise<Metrics[]>;
+  metrics(
+    ids: string[],
+    query: HistoryQuery,
+    by?: BreakdownInput["by"],
+  ): Promise<(Metrics & Partial<Record<BreakdownInput["by"], string>>)[]>;
   prune(before: Date, limit: number): Promise<number>;
 }
 
@@ -169,6 +190,40 @@ function position(value: string): Position {
   throw new RangeError("Invalid hold cursor.");
 }
 
+function emptySummary(budgetId: string): UsageSummary {
+  return {
+    budgetId,
+    counts: { pending: 0, liable: 0, settled: 0, released: 0 },
+    reservedCredits: 0,
+    settledCredits: 0,
+    unreported: 0,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    reasoningTokens: null,
+  };
+}
+
+function addToSummary(summary: UsageSummary, row: Metrics) {
+  summary.counts[row.status]++;
+  if (row.status === "settled") {
+    summary.settledCredits = asNumber(
+      summary.settledCredits + asNumber(row.settledCredits),
+    );
+    if (row.inputTokens === null && row.outputTokens === null)
+      summary.unreported++;
+    for (const field of tokenFields) {
+      if (row[field] !== null)
+        summary[field] = asNumber((summary[field] ?? 0) + row[field]);
+    }
+  } else if (row.status !== "released") {
+    summary.reservedCredits = asNumber(
+      summary.reservedCredits + row.reservedCredits,
+    );
+  }
+}
+
 export function historyApi(store: HistoryStore): HistoryApi {
   // Advance by the last candidate even when the hold filters exclude
   // every row in a batch of budget links.
@@ -180,6 +235,34 @@ export function historyApi(store: HistoryStore): HistoryApi {
       if (keys.length < size) return;
       after = keys.at(-1);
     }
+  }
+
+  async function summarize(input: SummaryInput, by?: BreakdownInput["by"]) {
+    const query = filters(input);
+    if (query.budgetId === undefined)
+      throw new RangeError("Invalid budget id.");
+    const total = emptySummary(query.budgetId);
+    const groups = new Map<string, UsageGroup>();
+    // Both totals must reflect the same rows even if a hold closes mid-scan.
+    for await (const ids of batches(query, 100)) {
+      for (const row of await store.metrics(ids, query, by)) {
+        addToSummary(total, row);
+        if (!by) continue;
+        const key = row[by];
+        if (
+          !isUsageId(key) ||
+          (by === "source" && key !== "chat" && key !== "job")
+        )
+          throw usageError("STORE_UNAVAILABLE");
+        let group = groups.get(key);
+        if (!group) {
+          group = { key, ...emptySummary(query.budgetId) };
+          groups.set(key, group);
+        }
+        addToSummary(group, row);
+      }
+    }
+    return { total, groups };
   }
 
   return {
@@ -220,42 +303,23 @@ export function historyApi(store: HistoryStore): HistoryApi {
     },
 
     async summary(input) {
-      const query = filters(input);
-      if (query.budgetId === undefined)
-        throw new RangeError("Invalid budget id.");
-      const result: UsageSummary = {
-        budgetId: query.budgetId,
-        counts: { pending: 0, liable: 0, settled: 0, released: 0 },
-        reservedCredits: 0,
-        settledCredits: 0,
-        unreported: 0,
-        inputTokens: null,
-        outputTokens: null,
-        cacheReadTokens: null,
-        cacheWriteTokens: null,
-        reasoningTokens: null,
+      return (await summarize(input)).total;
+    },
+
+    async breakdown(input) {
+      const { by } = input;
+      if (by !== "agent" && by !== "subjectId" && by !== "source")
+        throw new RangeError("Invalid usage grouping.");
+      const { total, groups } = await summarize(input, by);
+      return {
+        total,
+        groups: [...groups.values()].sort(
+          (a, b) =>
+            b.settledCredits - a.settledCredits ||
+            b.reservedCredits - a.reservedCredits ||
+            (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+        ),
       };
-      for await (const ids of batches(query, 100)) {
-        for (const row of await store.metrics(ids, query)) {
-          result.counts[row.status]++;
-          if (row.status === "settled") {
-            result.settledCredits = asNumber(
-              result.settledCredits + asNumber(row.settledCredits),
-            );
-            if (row.inputTokens === null && row.outputTokens === null)
-              result.unreported++;
-            for (const field of tokenFields) {
-              if (row[field] !== null)
-                result[field] = asNumber((result[field] ?? 0) + row[field]);
-            }
-          } else if (row.status !== "released") {
-            result.reservedCredits = asNumber(
-              result.reservedCredits + row.reservedCredits,
-            );
-          }
-        }
-      }
-      return result;
     },
 
     async pruneHistory({ before, limit = 100 }) {

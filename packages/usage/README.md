@@ -135,6 +135,19 @@ Omit either filter to widen the report. Both methods read
 [retained history](https://agent.dimah.dev/docs/usage/history#summarize-a-budget).
 Use `budget` for the balance, which includes charges from pruned attempts.
 
+To compare all members in one pass, [break down the budget](https://agent.dimah.dev/docs/usage/history#break-down-a-shared-budget)
+by subject. Each group has a `key` and the same fields as `total`.
+
+```ts
+const { total, groups } = await agents.usage.breakdown({
+  budgetId: teamBudgetId,
+  by: "subjectId",
+});
+```
+
+Use `by: "agent"` to compare agents or `by: "source"` to compare chat
+and background jobs. Groups with the most settled credits come first.
+
 ## Schedule cleanup
 
 Run `agents.usage.releaseExpired()` from a recurring server job. If a

@@ -99,6 +99,15 @@ async function race(client: AgentUsageClient) {
     settledCredits: 30,
     counts: { released: 1, settled: 10 },
   });
+  expect(
+    await ledger.breakdown({ budgetId: "month", by: "agent" }),
+  ).toMatchObject({
+    total: { settledCredits: 30, counts: { released: 1, settled: 10 } },
+    groups: [
+      { key: "support", settledCredits: 30, counts: { settled: 10 } },
+      { key: "sales", settledCredits: 0, counts: { released: 1 } },
+    ],
+  });
   const scope = { budgetId: "month", agent: "support", subjectId: "arya" };
   expect(await ledger.summary(scope)).toMatchObject({
     settledCredits: 30,
