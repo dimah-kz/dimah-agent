@@ -40,6 +40,8 @@ export const WHEN = {
   SETTLEMENT_FAILED: "A settlement hook failed after generation.",
   INTERNAL_ERROR: "An unexpected error occurred while processing the request.",
   QUOTA_EXCEEDED: "A budget cannot cover the full hold.",
+  TOO_MANY_OPEN_HOLDS:
+    "A budget has reached its limit on pending and liable holds. Retry when a hold closes.",
   TURN_IN_PROGRESS:
     "Another attempt is open for this operation or source message.",
   TURN_SETTLED: "The ledger already settled this operation.",

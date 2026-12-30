@@ -1,5 +1,6 @@
 import { fumadb, type FumaDBFactory, type InferFumaDB } from "fumadb";
 import { usageSchemaV1 } from "./schema/v1";
+import { usageSchemaV1_1 } from "./schema/v1-1";
 import { usageSchema } from "./schema/schema";
 
 /**
@@ -7,10 +8,10 @@ import { usageSchema } from "./schema/schema";
  * from `@dimah-agent/usage/adapters/*` and does not install `fumadb`.
  */
 export const AgentUsage: FumaDBFactory<
-  [typeof usageSchemaV1, typeof usageSchema]
+  [typeof usageSchemaV1, typeof usageSchemaV1_1, typeof usageSchema]
 > = fumadb({
   namespace: "dimah_agent_usage",
-  schemas: [usageSchemaV1, usageSchema],
+  schemas: [usageSchemaV1, usageSchemaV1_1, usageSchema],
 });
 
 export type AgentUsageClient = InferFumaDB<typeof AgentUsage>;

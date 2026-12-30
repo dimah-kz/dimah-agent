@@ -7,6 +7,7 @@ import type {
 } from "@dimah-agent/server";
 import {
   assertCredits,
+  MAX_OPEN_HOLDS,
   usageError,
   USAGE_ERROR_STATUS,
 } from "../store/credits";
@@ -369,7 +370,23 @@ function validateQuote(quote: UsageQuote): UsageQuote {
       throw usageError("QUOTE_INVALID", "Budget ids must be unique.");
     }
     seen.add(id);
-    budgets.push({ id, limit: assertCredits(budget.limit, "limit") });
+    const maxOpenHolds = budget.maxOpenHolds;
+    if (
+      maxOpenHolds !== undefined &&
+      (!Number.isInteger(maxOpenHolds) ||
+        maxOpenHolds < 1 ||
+        maxOpenHolds > MAX_OPEN_HOLDS)
+    ) {
+      throw usageError(
+        "QUOTE_INVALID",
+        `maxOpenHolds must be an integer between 1 and ${MAX_OPEN_HOLDS}.`,
+      );
+    }
+    budgets.push({
+      id,
+      limit: assertCredits(budget.limit, "limit"),
+      ...(maxOpenHolds !== undefined && { maxOpenHolds }),
+    });
   }
   const pricingVersion = quote.pricingVersion;
   if (pricingVersion !== undefined && !isUsageId(pricingVersion)) {

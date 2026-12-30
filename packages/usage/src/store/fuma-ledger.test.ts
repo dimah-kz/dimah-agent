@@ -429,14 +429,16 @@ describe.each(testDatabases)("$name ledger", (databaseFactory) => {
     await expect(ledger.settle({ ...turn, credits: 2 })).rejects.toMatchObject({
       code: "STORE_UNAVAILABLE",
     });
-    expect(await ledger.budget("a")).toMatchObject({ used: 1 });
+    expect(await ledger.budget("a")).toMatchObject({ used: 1, openHolds: 1 });
     expect(await ledger.budget("b")).toMatchObject({
       used: Number.MAX_SAFE_INTEGER,
+      openHolds: 2,
     });
     await ledger.settle({ ...turn, credits: 0 });
     expect(await ledger.budget("a")).toMatchObject({ used: 0 });
     expect(await ledger.budget("b")).toMatchObject({
       used: Number.MAX_SAFE_INTEGER - 1,
+      openHolds: 1,
     });
   });
 });

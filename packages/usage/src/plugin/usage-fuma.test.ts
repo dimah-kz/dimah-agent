@@ -59,6 +59,9 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
     expect(event.recovery.credits).toBeUndefined();
     const input = { ...event.recovery, credits: 9 };
     const agents = server();
+    expect(await agents.usage.budget({ id: "team" })).toMatchObject({
+      openHolds: 1,
+    });
     expect(
       await agents.usage.recoverSettlement({ ...input, id: "unknown" }),
     ).toEqual({ status: "not-liable" });
@@ -79,7 +82,10 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
       code: "TURN_SETTLED",
     });
     for (const id of ["user", "team"])
-      expect(await agents.usage.budget({ id })).toMatchObject({ used: 9 });
+      expect(await agents.usage.budget({ id })).toMatchObject({
+        used: 9,
+        openHolds: 0,
+      });
     expect(provider.doGenerateCalls).toHaveLength(1);
   });
 
@@ -149,39 +155,52 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
     });
   });
 
-  it("lets only one of two overlapping turns take the last credit", async () => {
-    const database = await databaseFactory.create();
-    close = database.close;
-    const gate = Promise.withResolvers<void>();
-    const agents = dimahAgent({
-      resolveSubject: () => ({ id: "arya" }),
-      agents: { support: { model: model(gate.promise) } },
-      plugins: [
-        usage({
-          client: database.client,
-          quote: () => ({
-            hold: 80,
-            budgets: [{ id: "arya:month", limit: 100 }],
-          }),
-          toCredits: () => 8,
-          canReadBudget: () => true,
-        }),
-      ],
-    });
-
-    const [first, second] = await Promise.all([
-      agents.handler(request("race-a")),
-      agents.handler(request("race-b")),
-    ]);
-    gate.resolve();
-    const statuses = [first.status, second.status].sort((a, b) => a - b);
-    expect(statuses).toEqual([200, 402]);
-    const denied = first.status === 402 ? first : second;
-    await expect(denied.json()).resolves.toMatchObject({
+  it.each([
+    {
+      limit: 100,
+      maxOpenHolds: undefined,
+      status: 402,
       code: "QUOTA_EXCEEDED",
-    });
-    await (first.status === 200 ? first : second).text();
-  });
+    },
+    { limit: 500, maxOpenHolds: 1, status: 429, code: "TOO_MANY_OPEN_HOLDS" },
+  ])(
+    "rejects a competing reservation with $code",
+    async ({ limit, maxOpenHolds, status, code }) => {
+      const database = await databaseFactory.create();
+      close = database.close;
+      const gate = Promise.withResolvers<void>();
+      const agents = dimahAgent({
+        resolveSubject: () => ({ id: "arya" }),
+        agents: { support: { model: model(gate.promise) } },
+        plugins: [
+          usage({
+            client: database.client,
+            quote: () => ({
+              hold: 80,
+              budgets: [{ id: "arya:month", limit, maxOpenHolds }],
+            }),
+            toCredits: () => 8,
+            canReadBudget: () => true,
+          }),
+        ],
+      });
+
+      const [first, second] = await Promise.all([
+        agents.handler(request("race-a")),
+        agents.handler(request("race-b")),
+      ]);
+      gate.resolve();
+      const statuses = [first.status, second.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, status]);
+      const denied = first.status === status ? first : second;
+      await expect(denied.json()).resolves.toMatchObject({ code });
+      await (first.status === 200 ? first : second).text();
+      expect(await agents.usage.budget({ id: "arya:month" })).toMatchObject({
+        used: 8,
+        openHolds: 0,
+      });
+    },
+  );
 
   it("refuses a replay of a settled submit and allows regenerate", async () => {
     const database = await databaseFactory.create();
@@ -304,7 +323,7 @@ describe.each(testDatabases)("usage plugin on $name", (databaseFactory) => {
     expect(response.status).toBe(500);
     await expect(
       agents.usage.budget({ id: "arya:month" }),
-    ).resolves.toMatchObject({ used: 0 });
+    ).resolves.toMatchObject({ used: 0, openHolds: 0 });
   });
 
   it("denies the turn when the usage schema is missing", async () => {

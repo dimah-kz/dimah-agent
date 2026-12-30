@@ -52,6 +52,11 @@ These codes apply when [`usage()`](/docs/usage) is installed. A
 `STORE_UNAVAILABLE` error during reservation stops the turn before
 the model runs.
 
+For `429 TOO_MANY_OPEN_HOLDS`, wait for a [budget slot](/docs/usage/quote#limit-simultaneous-turns)
+to open and retry with the same operation ID. The denied attempt reserves
+no credits. A worker can use backoff to avoid repeated requests while the
+budget is full.
+
 <ErrorCodeTable raisedBy="usage" />
 
 ## Background jobs

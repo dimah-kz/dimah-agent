@@ -13,6 +13,108 @@ import { createFumaLedger } from "./fuma-ledger";
 describe.each(testDatabases.filter((db) => db.name.startsWith("kysely")))(
   "$name upgrade",
   (factory) => {
+    it("counts open memberships from 1.1 before admitting another turn", async () => {
+      const { client, close } = await factory.createUnmigrated();
+      try {
+        await (await client.createMigrator().migrateTo("1.1.0")).execute();
+        const old = client.orm("1.1.0");
+        const now = new Date();
+        const identity = {
+          subjectId: "arya",
+          agent: "support",
+          trigger: "generate" as const,
+        };
+        for (const id of ["team", "user", "empty"]) {
+          await old.create("usageBudget", {
+            id,
+            usedCredits: id === "empty" ? 0n : id === "team" ? 25n : 10n,
+            limitCredits: 100n,
+          });
+        }
+        for (const status of [
+          "pending",
+          "liable",
+          "released",
+          "settled",
+        ] as const) {
+          const open = status === "pending" || status === "liable";
+          const budgets = status === "pending" ? ["user", "team"] : ["team"];
+          await old.create("usageHold", {
+            ...identity,
+            id: status,
+            source: "job",
+            userMessageId: status,
+            operationId: status,
+            status,
+            active: open ? true : null,
+            reservedCredits: 10n,
+            budgetCount: budgets.length,
+            createdAt: now,
+            expiresAt: now,
+            closedAt: open ? null : now,
+            settledCredits: status === "settled" ? 5n : null,
+          });
+          for (const budgetId of budgets) {
+            await old.create("usageHoldBudget", {
+              holdId: status,
+              budgetId,
+              createdAt: now,
+              limitCredits: 100n,
+            });
+          }
+        }
+        const ledger = createFumaLedger(client);
+        await expect(ledger.budget("team")).rejects.toMatchObject({
+          code: "STORE_UNAVAILABLE",
+        });
+        await migrate(client);
+        await migrate(client);
+        expect(await ledger.budget("team")).toMatchObject({
+          used: 25,
+          openHolds: 2,
+          maxOpenHolds: null,
+        });
+        expect(await ledger.budget("user")).toMatchObject({
+          used: 10,
+          openHolds: 1,
+        });
+        expect(await ledger.budget("empty")).toMatchObject({ openHolds: 0 });
+        const turn = {
+          ...identity,
+          holdId: "new",
+          operationId: "new",
+          userMessageId: "new",
+          now,
+          pendingTtlMs: 60_000,
+          quote: {
+            hold: 10,
+            budgets: [{ id: "team", limit: 100, maxOpenHolds: 2 }],
+          },
+        };
+        await expect(ledger.admit(turn)).rejects.toMatchObject({
+          code: "TOO_MANY_OPEN_HOLDS",
+        });
+        expect(await ledger.releaseExpired(now)).toEqual({
+          released: 1,
+          kept: 1,
+        });
+        expect(await ledger.budget("team")).toMatchObject({
+          used: 15,
+          openHolds: 0,
+        });
+        expect(await ledger.budget("user")).toMatchObject({
+          used: 0,
+          openHolds: 0,
+        });
+        await ledger.admit(turn);
+        expect(
+          await ledger.getOperation({ ...identity, operationId: "settled" }),
+        ).toMatchObject({ status: "settled" });
+      } finally {
+        await close();
+      }
+    });
+
     it("preserves live and compact replay guards, open attempts and balances from 1.0", async () => {
       const { client, close } = await factory.createUnmigrated();
       try {
@@ -62,7 +164,10 @@ describe.each(testDatabases.filter((db) => db.name.startsWith("kysely")))(
         await migrate(client);
         await migrate(client);
         expect(await client.version()).toBe(USAGE_SCHEMA_VERSION);
-        expect(await ledger.budget("team")).toMatchObject({ used: 27 });
+        expect(await ledger.budget("team")).toMatchObject({
+          used: 27,
+          openHolds: 2,
+        });
         const turn = (id: string) => ({
           ...identity,
           holdId: id,

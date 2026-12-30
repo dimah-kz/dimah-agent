@@ -1,17 +1,15 @@
-import { asNumber, usageError } from "./credits";
+import { asNumber, checkOpenHolds, usageError } from "./credits";
 import { historyApi, tokenFields, type HoldSnapshot } from "./history";
 import {
   messageKey,
   operationKey,
   sourceFor,
+  type BudgetSnapshot,
   type TurnKey,
   type UsageStore,
 } from "./ledger";
 
-interface BudgetRow {
-  used: number;
-  limit: number;
-}
+type BudgetRow = Omit<BudgetSnapshot, "id" | "remaining">;
 
 /**
  * Test ledger. Each write runs synchronously through the last map update,
@@ -42,13 +40,16 @@ export function createMemoryLedger(): UsageStore {
   ) {
     const updates = hold.budgets.map(({ id }) => {
       const row = budgets.get(id);
-      if (!row) throw usageError("STORE_UNAVAILABLE");
+      if (!row || row.openHolds < 1) throw usageError("STORE_UNAVAILABLE");
       return {
         row,
         used: asNumber(row.used - hold.reservedCredits + (credits ?? 0)),
       };
     });
-    for (const { row, used } of updates) row.used = used;
+    for (const { row, used } of updates) {
+      row.used = used;
+      row.openHolds--;
+    }
     if (credits !== null) settled.set(operationKey(hold), hold.id);
     operations.delete(operationKey(hold));
     open.delete(messageKey(hold));
@@ -132,14 +133,26 @@ export function createMemoryLedger(): UsageStore {
       }
 
       const { hold, budgets: limits, metadata, pricingVersion } = input.quote;
-      for (const { id, limit } of limits) {
-        if ((budgets.get(id)?.used ?? 0) > limit - hold) {
+      const ordered = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
+      const updates = ordered.map(({ id, limit, maxOpenHolds }) => {
+        const current = budgets.get(id);
+        const used = current?.used ?? 0;
+        if (used > limit - hold) {
           throw usageError(
             "QUOTA_EXCEEDED",
             "Not enough credit for this turn.",
           );
         }
-      }
+        const openHolds = current?.openHolds ?? 0;
+        checkOpenHolds(openHolds, maxOpenHolds);
+        return {
+          id,
+          used: used + hold,
+          limit,
+          openHolds: openHolds + 1,
+          maxOpenHolds: maxOpenHolds ?? null,
+        };
+      });
       const row: HoldSnapshot = {
         id: input.holdId,
         agent: input.agent,
@@ -155,9 +168,7 @@ export function createMemoryLedger(): UsageStore {
         status: "pending",
         reservedCredits: hold,
         settledCredits: null,
-        budgets: structuredClone([...limits]).sort((a, b) =>
-          a.id < b.id ? -1 : 1,
-        ),
+        budgets: structuredClone(ordered),
         createdAt: new Date(input.now),
         expiresAt: new Date(input.now.getTime() + input.pendingTtlMs),
         liableAt: null,
@@ -169,9 +180,7 @@ export function createMemoryLedger(): UsageStore {
         cacheWriteTokens: null,
         reasoningTokens: null,
       };
-      for (const { id, limit } of limits) {
-        budgets.set(id, { used: (budgets.get(id)?.used ?? 0) + hold, limit });
-      }
+      for (const { id, ...budget } of updates) budgets.set(id, budget);
       operations.set(operation, row);
       open.set(key, row);
       history.set(row.id, row);
@@ -209,8 +218,13 @@ export function createMemoryLedger(): UsageStore {
     },
 
     async budget(id) {
-      const { used, limit } = budgets.get(id) ?? { used: 0, limit: 0 };
-      return { id, used, limit, remaining: Math.max(0, limit - used) };
+      const row = budgets.get(id) ?? {
+        used: 0,
+        limit: 0,
+        openHolds: 0,
+        maxOpenHolds: null,
+      };
+      return { id, ...row, remaining: Math.max(0, row.limit - row.used) };
     },
 
     async releaseExpired(now) {

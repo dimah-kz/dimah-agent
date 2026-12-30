@@ -10,6 +10,8 @@ const usageBudget = table("dimah_agent_usage_budget", {
   id: idColumn("id", "varchar(255)"),
   usedCredits: column("used_credits", "bigint"),
   limitCredits: column("limit_credits", "bigint"),
+  openHolds: column("open_holds", "integer").defaultTo(0),
+  maxOpenHolds: column("max_open_holds", "integer").nullable(),
 });
 
 const usageHold = table("dimah_agent_usage_hold", {
@@ -69,6 +71,7 @@ const usageHoldBudget = table("dimah_agent_usage_hold_budget", {
   holdId: column("hold_id", "varchar(36)"),
   budgetId: column("budget_id", "varchar(255)"),
   limitCredits: column("limit_credits", "bigint"),
+  maxOpenHolds: column("max_open_holds", "integer").nullable(),
 })
   .unique("dimah_agent_usage_hold_budget_uk", ["holdId", "budgetId"])
   .index("dimah_agent_usage_hold_budget_by_budget_idx", [
@@ -93,7 +96,7 @@ const usageSettledTurn = table("dimah_agent_usage_settled_turn", {
   "operationId",
 ]);
 
-const version = "1.1.0";
+const version = "1.2.0";
 const tables = { usageBudget, usageHold, usageHoldBudget, usageSettledTurn };
 const relations = {
   usageBudget: (r) => ({ holdBudgets: r.many("usageHoldBudget") }),
@@ -118,25 +121,20 @@ export const usageSchema: UsageSchema = schema({
   tables,
   relations,
   async up(ctx) {
-    // Populate existing rows before creating the new unique indexes.
-    const operations = await ctx.auto();
-    const before = operations.filter(
-      (op) => op.type !== "add-unique-constraint",
-    );
-    const indexes = operations.filter(
-      (op) => op.type === "add-unique-constraint",
-    );
     return [
-      ...before,
+      ...(await ctx.auto()),
       {
         type: "custom",
-        sql: `UPDATE dimah_agent_usage_hold SET operation_id = user_message_id, source = CASE WHEN turn_trigger = 'generate' THEN 'job' ELSE 'chat' END WHERE operation_id = ''`,
+        // An expired hold still owns its slots until cleanup closes it.
+        sql: `UPDATE dimah_agent_usage_budget
+              SET open_holds = (
+                SELECT COUNT(*)
+                FROM dimah_agent_usage_hold_budget AS link
+                JOIN dimah_agent_usage_hold AS h ON h.id = link.hold_id
+                WHERE link.budget_id = dimah_agent_usage_budget.id
+                  AND h.status IN ('pending', 'liable')
+              )`,
       },
-      {
-        type: "custom",
-        sql: `UPDATE dimah_agent_usage_settled_turn SET operation_id = user_message_id WHERE operation_id = ''`,
-      },
-      ...indexes,
     ];
   },
 });

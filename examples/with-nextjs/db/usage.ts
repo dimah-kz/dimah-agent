@@ -28,6 +28,8 @@ export const usageBudget = sqliteTable("dimah_agent_usage_budget", {
   id: text("id", { length: 255 }).primaryKey().notNull(),
   usedCredits: customBigInt("used_credits").notNull(),
   limitCredits: customBigInt("limit_credits").notNull(),
+  openHolds: integer("open_holds").notNull().default(0),
+  maxOpenHolds: integer("max_open_holds"),
 });
 
 export const usageHold = sqliteTable(
@@ -97,6 +99,7 @@ export const usageHoldBudget = sqliteTable(
     holdId: text("hold_id", { length: 36 }).notNull(),
     budgetId: text("budget_id", { length: 255 }).notNull(),
     limitCredits: customBigInt("limit_credits").notNull(),
+    maxOpenHolds: integer("max_open_holds"),
   },
   (table) => [
     foreignKey({
@@ -149,7 +152,7 @@ export const private_dimah_agent_usage_settings = sqliteTable(
   "private_dimah_agent_usage_settings",
   {
     key: text("key", { length: 255 }).primaryKey().notNull(),
-    version: text("value").notNull().default("1.1.0"),
+    version: text("value").notNull().default("1.2.0"),
   },
 );
 

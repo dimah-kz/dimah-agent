@@ -6,6 +6,109 @@ import { model, request } from "../test/chat";
 import { usage } from "./usage";
 
 describe("usage plugin", () => {
+  it.each([0, -1, 1.5, NaN, Infinity, 2_147_483_648, null, "2"])(
+    "rejects an invalid maxOpenHolds before reserving credits (%#)",
+    async (maxOpenHolds) => {
+      const provider = model();
+      const agents = dimahAgent({
+        resolveSubject: () => ({ id: "arya" }),
+        agents: { support: { model: provider } },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({
+              hold: 1,
+              // @ts-expect-error Untyped callers can supply null or a string.
+              budgets: [{ id: "team", limit: 100, maxOpenHolds }],
+            }),
+            toCredits: () => 1,
+            canReadBudget: () => false,
+          }),
+        ],
+      });
+      const response = await agents.handler(request("m"));
+      expect(await response.json()).toMatchObject({
+        code: "QUOTE_INVALID",
+        retryable: false,
+      });
+      expect((await agents.usage.listHolds()).holds).toEqual([]);
+      expect(provider.doStreamCalls).toHaveLength(0);
+    },
+  );
+
+  it("shares capacity between chat and jobs before connecting tools", async () => {
+    const ledger = createMemoryLedger();
+    const gate = Promise.withResolvers<void>();
+    const provider = model(gate.promise);
+    const connect = vi.fn(() => ({ tools: {} }));
+    function server() {
+      return dimahAgent({
+        resolveSubject: () => ({ id: "arya" }),
+        agents: {
+          support: { model: provider, connect },
+          summary: { model: provider, connect },
+        },
+        plugins: [
+          usage({
+            ledger,
+            quote: () => ({
+              hold: 10,
+              budgets: [{ id: "team", limit: 100, maxOpenHolds: 1 }],
+            }),
+            toCredits: () => 3,
+            canReadBudget: () => true,
+          }),
+        ],
+      });
+    }
+    const chat = server();
+    const worker = server();
+    const job = {
+      agent: "summary" as const,
+      subject: { id: "dara" },
+      prompt: "hello",
+      idempotencyKey: "job",
+    };
+    const first = await chat.handler(request("first"));
+    try {
+      expect(first.status).toBe(200);
+      expect(worker.$ERROR_CODES.TOO_MANY_OPEN_HOLDS).toBe(429);
+      const denied = await worker.handler(request("second"));
+      expect(denied.status).toBe(429);
+      const error = {
+        code: "TOO_MANY_OPEN_HOLDS",
+        retryable: true,
+        attemptId: expect.any(String),
+      };
+      expect(await denied.json()).toMatchObject(error);
+      await expect(worker.api.generate(job)).rejects.toMatchObject({
+        ...error,
+        status: 429,
+      });
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(provider.doGenerateCalls).toHaveLength(0);
+      const balance = await worker.handler(
+        new Request("https://app.test/api/agent/usage/budget?id=team"),
+      );
+      expect(await balance.json()).toMatchObject({
+        used: 10,
+        openHolds: 1,
+        maxOpenHolds: 1,
+      });
+    } finally {
+      gate.resolve();
+      await first.text();
+    }
+    await expect(worker.api.generate(job)).resolves.toMatchObject({
+      text: "ok",
+    });
+    expect(await chat.usage.budget({ id: "team" })).toMatchObject({
+      used: 6,
+      openHolds: 0,
+    });
+    expect((await chat.usage.listHolds()).holds).toHaveLength(2);
+  });
+
   it.each([
     { pricingVersion: " " },
     { metadata: { job: "a".repeat(256) } },

@@ -11,6 +11,7 @@ import {
 
 const statuses = {
   QUOTA_EXCEEDED: 402,
+  TOO_MANY_OPEN_HOLDS: 429,
   TURN_IN_PROGRESS: 409,
   TURN_SETTLED: 409,
   STORE_UNAVAILABLE: 503,
@@ -25,7 +26,7 @@ it.each(Object.keys(statuses) as UsageErrorCode[])(
     expect(usageError(code)).toMatchObject({
       code,
       status,
-      retryable: status === 503,
+      retryable: status === 503 || status === 429,
     });
   },
 );

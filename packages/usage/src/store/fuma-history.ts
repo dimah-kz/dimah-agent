@@ -152,7 +152,7 @@ export function fumaHistory(
         });
         if (!holds.length) return [];
         const links = await db.findMany("usageHoldBudget", {
-          select: ["holdId", "budgetId", "limitCredits"],
+          select: ["holdId", "budgetId", "limitCredits", "maxOpenHolds"],
           where: (b) =>
             b(
               "holdId",
@@ -167,6 +167,9 @@ export function fumaHistory(
           budgets.push({
             id: link.budgetId,
             limit: asNumber(link.limitCredits),
+            ...(link.maxOpenHolds !== null && {
+              maxOpenHolds: link.maxOpenHolds,
+            }),
           });
           byHold.set(link.holdId, budgets);
         }

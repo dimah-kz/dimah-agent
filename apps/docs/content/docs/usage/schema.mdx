@@ -20,8 +20,8 @@ The examples use PostgreSQL. For SQLite, set `provider: "sqlite"` in
 both the setup script and the runtime client. Enable `PRAGMA foreign_keys = ON`
 on each SQLite connection before migrations or application queries.
 
-If you already have schema `1.0.0`, follow the [upgrade instructions](#upgrade-from-100)
-before applying a generated migration.
+If you already have schema `1.0.0` or `1.1.0`, follow the
+[upgrade instructions](#upgrade-to-120) before applying a generated migration.
 
 ## Drizzle
 
@@ -117,17 +117,50 @@ import { client } from "@/lib/usage-client";
 await migrate(client);
 ```
 
-`migrate` creates the tables in a new database, upgrades `1.0.0`, skips
-`1.1.0`, and stops on an unknown version.
+`migrate` creates the tables in a new database, upgrades `1.0.0` or
+`1.1.0`, skips `1.2.0`, and stops on an unknown version.
 
-## Upgrade from 1.0.0
+## Upgrade to 1.2.0
 
-Back up the database and pause writes and cleanup during migration.
-With Kysely, run `migrate(client)`.
+All installations need the new columns, even if you don't set
+[`maxOpenHolds`](/docs/usage/quote#limit-simultaneous-turns). Back up the
+database, stop accepting turns, let running turns finish, and pause
+cleanup and recovery until all workers use the new version.
 
-With Drizzle or Prisma, regenerate the schema and review the migration.
-Preserve all four tables and their rows. Add the columns with the generated
-defaults, then run this backfill **before creating the new unique indexes**.
+**Kysely** users can run `migrate(client)` for the whole upgrade.
+It populates the open counts and preserves existing charges and retry keys.
+
+**Drizzle and Prisma** users should regenerate their models and review
+the migration. If you start from `1.0.0`, include the
+[operation key changes](#upgrade-from-100) first. Preserve existing rows.
+
+Add `open_holds` (non-null integer, default zero) and `max_open_holds`
+(nullable integer) to `dimah_agent_usage_budget`. Add `max_open_holds`
+(nullable integer) to `dimah_agent_usage_hold_budget`. Leave both caps
+null on old rows. After adding the columns, include this backfill in the
+migration so every open hold counts on each linked budget.
+
+```sql
+UPDATE dimah_agent_usage_budget
+SET open_holds = (
+  SELECT COUNT(*)
+  FROM dimah_agent_usage_hold_budget AS link
+  JOIN dimah_agent_usage_hold AS h ON h.id = link.hold_id
+  WHERE link.budget_id = dimah_agent_usage_budget.id
+    AND h.status IN ('pending', 'liable')
+);
+```
+
+Apply the settings table's new default. If an explicit `version` row
+exists, advance it to `1.2.0` only after the backfill succeeds.
+Regenerate Prisma Client if applicable and deploy the matching package
+before resuming traffic.
+
+### Upgrade from 1.0.0
+
+For a generated migration starting at `1.0.0`, add the source and
+operation ID columns with their generated defaults. Run this backfill
+**before creating the new unique indexes**.
 
 ```sql
 UPDATE dimah_agent_usage_hold
@@ -145,10 +178,8 @@ discarded, so they block both job and submit retries with that ID.
 Retained attempts keep their trigger. Old regenerations have no target ID
 and use the original user message ID for migration.
 
-Replace the old unique indexes with the generated definitions. Apply
-the settings table's new default. If an explicit `version` row exists,
-advance it to `1.1.0` only after the migration succeeds. Regenerate any
-Prisma client and deploy the matching package before resuming traffic.
+Replace the old unique indexes with the generated definitions. Then
+include the [open hold count backfill](#upgrade-to-120).
 
 ## Tables
 
@@ -156,12 +187,12 @@ After setup, look for four ledger tables and a settings table named
 `private_dimah_agent_usage_settings`. Keep the settings table with the
 others. FumaDB uses it to check the schema version.
 
-- `dimah_agent_usage_budget` stores the current `used_credits` and the last
-  accepted `limit_credits` for each budget.
+- `dimah_agent_usage_budget` stores `used_credits`, `open_holds`, and the
+  last accepted `limit_credits` and `max_open_holds` for each budget.
 - `dimah_agent_usage_hold` records each reservation, its final charge,
   token counts, timestamps, and the reason it closed.
 - `dimah_agent_usage_hold_budget` links a hold to each budget it draws
-  from and records the creation time and limit at reservation.
+  from and records the creation time and both limits at reservation.
 - `dimah_agent_usage_settled_turn` keeps one replay key per settled
   operation after pruning.
 
@@ -181,7 +212,7 @@ before adjusting balances. A missing link rolls back the transaction.
 
 ## Version check
 
-The current schema is `1.1.0`. Its version is independent of the npm
+The current schema is `1.2.0`. Its version is independent of the npm
 package version. Generate and migrate with the package you deploy. The plugin
 checks the database settings row or the generated settings column's database
 default. A mismatch with `USAGE_SCHEMA_VERSION`, a stale Drizzle schema or

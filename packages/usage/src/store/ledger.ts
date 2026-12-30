@@ -4,6 +4,8 @@ import type { TurnTrigger } from "@dimah-agent/server";
 export interface BudgetQuote {
   id: string;
   limit: number;
+  /** Maximum pending and liable holds on this budget, including this turn. */
+  maxOpenHolds?: number;
 }
 
 export type UsageMetadata = Readonly<Record<string, string>>;
@@ -20,6 +22,10 @@ export interface BudgetSnapshot {
   used: number;
   limit: number;
   remaining: number;
+  /** Pending and liable holds, including those awaiting expiry cleanup. */
+  openHolds: number;
+  /** Cap on the last successful reservation, or null if uncapped. */
+  maxOpenHolds: number | null;
 }
 
 export interface OperationKey {

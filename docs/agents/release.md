@@ -26,7 +26,7 @@ Or write `.tegami/YYYY-MM-DD-slug.md` with `@dimah-agent/server` or `@dimah-agen
 | minor | Backward-compatible feature                        |
 | major | Breaking API, types, or consumer contract          |
 
-The first npm release of both packages is `0.1.0`. Use a minor bump for the initial feature set. The database schema has its own version, `1.1.0`.
+The first npm release of both packages is `0.1.0`. Use a minor bump for the initial feature set. The database schema has its own version, `1.2.0`.
 
 After the first release, the maintainer picks the bump. A breaking change is a `major` and is listed under `#### Breaking changes`.
 

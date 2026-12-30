@@ -2,7 +2,12 @@ import { UniqueConstraintError } from "fumadb";
 import { increment } from "fumadb/query";
 import { isAgentError } from "@dimah-agent/server";
 import { fumaHistory } from "./fuma-history";
-import { asNumber, usageError } from "./credits";
+import {
+  asNumber,
+  checkOpenHolds,
+  MAX_OPEN_HOLDS,
+  usageError,
+} from "./credits";
 import {
   USAGE_SCHEMA_VERSION,
   currentOrm,
@@ -12,6 +17,7 @@ import {
 import {
   sourceFor,
   type AdmitInput,
+  type BudgetQuote,
   type OperationKey,
   type OperationSnapshot,
   type TurnKey,
@@ -60,20 +66,16 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
             await db.transaction(async (tx) => {
               await openHold(tx, input);
               for (const budget of budgets) {
-                await reserveBudget(
-                  tx,
-                  budget.id,
-                  budget.limit,
-                  input.quote.hold,
-                );
+                await reserveBudget(tx, budget, input.quote.hold);
               }
               await tx.createMany(
                 "usageHoldBudget",
-                budgets.map(({ id, limit }) => ({
+                budgets.map(({ id, limit, maxOpenHolds }) => ({
                   holdId: input.holdId,
                   createdAt: input.now,
                   budgetId: id,
                   limitCredits: BigInt(limit),
+                  maxOpenHolds: maxOpenHolds ?? null,
                 })),
               );
             });
@@ -171,7 +173,14 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
         });
         const used = row ? asNumber(row.usedCredits) : 0;
         const limit = row ? asNumber(row.limitCredits) : 0;
-        return { id, used, limit, remaining: Math.max(0, limit - used) };
+        return {
+          id,
+          used,
+          limit,
+          remaining: Math.max(0, limit - used),
+          openHolds: row ? asNumber(row.openHolds) : 0,
+          maxOpenHolds: row?.maxOpenHolds ?? null,
+        };
       });
     },
 
@@ -305,8 +314,7 @@ async function findOperation(
 
 async function reserveBudget(
   tx: Orm,
-  id: string,
-  limit: number,
+  { id, limit, maxOpenHolds }: BudgetQuote,
   hold: number,
 ): Promise<void> {
   if (hold > limit) {
@@ -320,22 +328,45 @@ async function reserveBudget(
       id,
       usedCredits: BigInt(hold),
       limitCredits: BigInt(limit),
+      openHolds: 1,
+      maxOpenHolds: maxOpenHolds ?? null,
     });
     return;
   }
-  asNumber(existing.usedCredits);
+
+  function checkCapacity(row: { usedCredits: bigint; openHolds: number }) {
+    if (asNumber(row.usedCredits) > limit - hold) {
+      throw usageError("QUOTA_EXCEEDED", "Not enough credit for this turn.");
+    }
+    checkOpenHolds(row.openHolds, maxOpenHolds);
+  }
+  checkCapacity(existing);
+  // Another transaction can take the last credit or slot after the read.
+  // Enforce both limits on the write, before incrementing either counter.
   const { count } = await tx.updateMany("usageBudget", {
     where: (b) =>
       b.and(
         b("id", "=", id),
         b("usedCredits", ">=", 0n),
         b("usedCredits", "<=", BigInt(limit - hold)),
+        b("openHolds", ">=", 0),
+        b("openHolds", "<", maxOpenHolds ?? MAX_OPEN_HOLDS),
       ),
-    set: { usedCredits: increment(BigInt(hold)), limitCredits: BigInt(limit) },
+    set: {
+      usedCredits: increment(BigInt(hold)),
+      limitCredits: BigInt(limit),
+      openHolds: increment(1),
+      maxOpenHolds: maxOpenHolds ?? null,
+    },
   });
-  if (count !== 1) {
-    throw usageError("QUOTA_EXCEEDED", "Not enough credit for this turn.");
-  }
+  if (count === 1) return;
+
+  // Re-read only to explain a lost race. This attempt must roll back.
+  const current = await tx.findFirst("usageBudget", {
+    where: (b) => b("id", "=", id),
+  });
+  if (current) checkCapacity(current);
+  throw usageError("STORE_UNAVAILABLE", "The budget changed during admission.");
 }
 
 // Always take budget locks in the same order, independent of process locale.
@@ -419,13 +450,14 @@ async function closeHold(tx: Orm, key: TurnKey, outcome: Outcome) {
         b.and(
           b("id", "=", share.budgetId),
           b("usedCredits", ">=", reserved),
+          b("openHolds", ">", 0),
           b(
             "usedCredits",
             "<=",
             delta > 0n ? MAX_CREDITS - delta : MAX_CREDITS,
           ),
         ),
-      set: { usedCredits: increment(delta) },
+      set: { usedCredits: increment(delta), openHolds: increment(-1) },
     });
     if (count !== 1) throw usageError("STORE_UNAVAILABLE");
   }

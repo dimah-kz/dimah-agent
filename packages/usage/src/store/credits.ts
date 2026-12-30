@@ -2,6 +2,7 @@ import { AgentError } from "@dimah-agent/server";
 
 export const USAGE_ERROR_STATUS = {
   QUOTA_EXCEEDED: 402,
+  TOO_MANY_OPEN_HOLDS: 429,
   TURN_IN_PROGRESS: 409,
   TURN_SETTLED: 409,
   STORE_UNAVAILABLE: 503,
@@ -16,7 +17,25 @@ export function usageError(
   message?: string,
   cause?: unknown,
 ): AgentError {
-  return new AgentError(code, USAGE_ERROR_STATUS[code], message, { cause });
+  return new AgentError(code, USAGE_ERROR_STATUS[code], message, {
+    cause,
+    retryable: code === "TOO_MANY_OPEN_HOLDS" ? true : undefined,
+  });
+}
+
+export const MAX_OPEN_HOLDS = 2_147_483_647;
+
+/** Check the current count before reserving another slot. */
+export function checkOpenHolds(count: number, cap?: number) {
+  if (!Number.isInteger(count) || count < 0 || count > MAX_OPEN_HOLDS)
+    throw usageError("STORE_UNAVAILABLE", "Invalid open hold count.");
+  if (cap !== undefined && count >= cap)
+    throw usageError(
+      "TOO_MANY_OPEN_HOLDS",
+      "Too many turns are open for this budget.",
+    );
+  if (count === MAX_OPEN_HOLDS)
+    throw usageError("STORE_UNAVAILABLE", "The open hold counter is full.");
 }
 
 /** Credits are non-negative safe integers. */

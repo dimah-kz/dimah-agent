@@ -2,7 +2,7 @@
 title: Quotes and pricing
 metaTitle: Set credit holds and price token usage
 description: Use quote to reserve credits before a turn and toCredits to calculate the charge when it finishes.
-keywords: [token pricing, quote, toCredits, pricingVersion]
+keywords: [token pricing, quote, toCredits, pricingVersion, maxOpenHolds]
 icon: Calculator
 ---
 
@@ -41,19 +41,54 @@ must have **200 credits available**. If the customer has 500 left but
 the shared budget has 150, the server returns `QUOTA_EXCEEDED` and
 neither balance changes.
 
-| Quote field       | Rule                                                                         |
-| ----------------- | ---------------------------------------------------------------------------- |
-| `hold`            | Positive safe integer, reserved in full on each budget.                      |
-| `budgets`         | At least one entry with `id` and `limit`.                                    |
-| `budgets[].id`    | A valid [budget ID](/docs/usage/holds#valid-ids), unique within the quote.   |
-| `budgets[].limit` | Nonnegative safe integer for this budget.                                    |
-| `pricingVersion`  | Optional rate identifier with the same constraints as a budget ID.           |
-| `metadata`        | Optional flat record of up to 16 string pairs and 2,048 UTF-8 bytes of JSON. |
+| Quote field              | Rule                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------- |
+| `hold`                   | Positive safe integer, reserved in full on each budget.                      |
+| `budgets`                | At least one entry with `id` and `limit`.                                    |
+| `budgets[].id`           | A valid [budget ID](/docs/usage/holds#valid-ids), unique within the quote.   |
+| `budgets[].limit`        | Nonnegative safe integer for this budget.                                    |
+| `budgets[].maxOpenHolds` | Optional integer from 1 to 2,147,483,647. Limits open holds on this budget.  |
+| `pricingVersion`         | Optional rate identifier with the same constraints as a budget ID.           |
+| `metadata`               | Optional flat record of up to 16 string pairs and 2,048 UTF-8 bytes of JSON. |
 
 A successful reservation updates the budget's current limit. Earlier
 holds keep the limit that applied when they started. Metadata keys and
 values follow the same string rules as budget IDs. Use references such
 as project IDs. Keep credentials, prompts, and personal details out.
+
+## Limit simultaneous turns
+
+Give each user up to two open turns and the whole team up to ten.
+Return both budgets in `quote` for every chat and job that shares these
+limits.
+
+```ts
+const quote: UsageOptions<{ id: string; teamId: string }>["quote"] = ({
+  subject,
+}) => ({
+  hold: 200,
+  budgets: [
+    { id: `user:${subject.id}`, limit: 10000, maxOpenHolds: 2 },
+    { id: `team:${subject.teamId}`, limit: 100000, maxOpenHolds: 10 },
+  ],
+});
+```
+
+The database reserves credits and one slot in each budget in the same
+transaction. If a budget has enough credits but no free slot, the turn
+stops before tool setup with `429 TOO_MANY_OPEN_HOLDS`. Every budget
+keeps its previous balance and count. Retry the same operation after
+a slot opens.
+
+A slot stays occupied while a hold is `pending` or `liable`. Settlement,
+release, or [expiry cleanup](/docs/usage/budgets#clean-up-expired-holds)
+frees it. If a process stops mid-turn, the slot remains occupied until
+cleanup closes the hold.
+
+The cap applies to the exact budget ID across agents and server instances.
+A new monthly ID starts with its own slots. Omitting `maxOpenHolds` skips
+the check for that reservation. Its hold still counts toward future
+checks. Lowering a cap leaves existing holds open.
 
 ## Calculate the charge
 

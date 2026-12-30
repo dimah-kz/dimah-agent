@@ -192,6 +192,12 @@ Build in this order. Do not start a later row while the row above does not work.
 
 ## Open
 
+### Open holds per budget
+
+- An optional `maxOpenHolds` on each quoted budget limits pending and liable attempts across agents, subjects, chats and jobs using that exact ID. The app supplies each turn's policy. Omitting the cap skips the check for that turn. All open holds count, including uncapped ones and expired attempts awaiting cleanup.
+- Reserve one slot per budget with the credit increment. Roll back the entire turn on a denial. Preserve existing replay errors. A full budget with sufficient credits returns retryable `429 TOO_MANY_OPEN_HOLDS` before connecting tools. Only the transaction closing a hold frees its slots, even if the credit adjustment is zero.
+- Schema `1.2.0` keeps an open count and last admitted cap on each budget, and the original cap on each link. Backfill counts from live memberships on upgrade. Keep admission independent of history size. Limit counts to the positive range of a SQL integer, with zero open holds allowed.
+
 ### Shared budget reporting
 
 - `summary` and `listHolds` accept optional exact `agent` and `subjectId` filters. Combine them with the admission time window and budget membership. A summary still requires one budget. Only the list accepts a status and pagination.
