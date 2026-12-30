@@ -1,6 +1,6 @@
 import { UniqueConstraintError } from "fumadb";
 import { increment } from "fumadb/query";
-import { AgentError } from "@dimah-agent/server";
+import { isAgentError } from "@dimah-agent/server";
 import { fumaHistory } from "./fuma-history";
 import { asNumber, usageError } from "./credits";
 import {
@@ -37,7 +37,7 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
       }
       return await run(currentOrm(client));
     } catch (error) {
-      if (error instanceof AgentError) throw error;
+      if (isAgentError(error)) throw error;
       throw usageError("STORE_UNAVAILABLE", "The usage store failed.", error);
     }
   }

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { createAgentEndpoint, dimahAgent } from "@dimah-agent/server";
+import {
+  agentError,
+  createAgentEndpoint,
+  dimahAgent,
+  isAgentError,
+} from "@dimah-agent/server";
 import {
   usage,
   type OperationKey,
@@ -80,6 +85,10 @@ const file = await agents.handler(
   }),
 );
 assert.deepEqual(await file.json(), { path: "dir/report" });
+
+const denied = agentError("SUBJECT_REQUIRED", "Sign in.");
+assert.equal(denied.status, 401);
+assert.equal(isAgentError(denied), true);
 
 type Job = Parameters<typeof agents.api.generate>[0];
 // @ts-expect-error Only names in the agent registry can start jobs.

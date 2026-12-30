@@ -1,3 +1,5 @@
+const AGENT_ERROR = Symbol.for("@dimah-agent/server.AgentError");
+
 /** Stable error codes. The HTTP status is part of the contract. */
 export const SERVER_ERROR_STATUS = {
   SUBJECT_REQUIRED: 401,
@@ -42,6 +44,7 @@ export class AgentError extends Error {
     this.retryable =
       options?.retryable ??
       (status === 503 || status === 502 || status === 504);
+    Object.defineProperty(this, AGENT_ERROR, { value: true });
   }
 }
 
@@ -65,5 +68,8 @@ export function errorResponse(error: AgentError): Response {
 }
 
 export function isAgentError(error: unknown): error is AgentError {
-  return error instanceof AgentError;
+  return (
+    error instanceof AgentError ||
+    (typeof error === "object" && error !== null && AGENT_ERROR in error)
+  );
 }

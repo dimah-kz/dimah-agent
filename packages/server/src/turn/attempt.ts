@@ -7,7 +7,12 @@ import {
   NoOutputGeneratedError,
   RetryError,
 } from "ai";
-import { AgentError, agentError, SERVER_ERROR_STATUS } from "../error";
+import {
+  AgentError,
+  agentError,
+  isAgentError,
+  SERVER_ERROR_STATUS,
+} from "../error";
 import type { AgentSubject } from "../plugin/types";
 
 export type ErrorPhase =
@@ -94,7 +99,7 @@ export class Attempt<Subject extends AgentSubject> {
   }
 
   private failure(error: unknown) {
-    if (error instanceof AgentError) return error;
+    if (isAgentError(error)) return error;
     if (this.phase === "settle")
       return agentError("SETTLEMENT_FAILED", "The turn could not be settled.");
     if (this.signal?.aborted) {

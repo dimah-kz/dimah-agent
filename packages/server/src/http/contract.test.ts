@@ -3,7 +3,9 @@ import { z } from "zod";
 import { dimahAgent } from "../dimah-agent";
 import {
   AgentError,
+  agentError,
   errorResponse,
+  isAgentError,
   SERVER_ERROR_STATUS,
   type ServerErrorCode,
 } from "../error";
@@ -47,6 +49,35 @@ describe("public HTTP errors", () => {
       });
     },
   );
+
+  it("builds a typed error from the status table", () => {
+    const error = agentError("CONTINUATION_FORBIDDEN", "Verify the tool call.");
+    expect(error).toMatchObject({
+      name: "AgentError",
+      code: "CONTINUATION_FORBIDDEN",
+      status: 403,
+      message: "Verify the tool call.",
+      retryable: false,
+    });
+    expect(isAgentError(error)).toBe(true);
+    expect(isAgentError(new Error("nope"))).toBe(false);
+  });
+
+  it("recognizes an AgentError from another copy of the package", () => {
+    const foreign = Object.assign(new Error("Sign in."), {
+      name: "AgentError",
+      code: "SUBJECT_REQUIRED",
+      status: 401,
+      retryable: false,
+    });
+    Object.defineProperty(
+      foreign,
+      Symbol.for("@dimah-agent/server.AgentError"),
+      { value: true },
+    );
+    expect(foreign instanceof AgentError).toBe(false);
+    expect(isAgentError(foreign)).toBe(true);
+  });
 
   it("enforces the actual byte limit across chunks and cancels an oversized upload", async () => {
     const cancel = vi.fn();

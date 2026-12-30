@@ -71,7 +71,7 @@ export interface AgentPlugin<
   api?: object;
   endpoints?: Readonly<Record<string, Endpoint>>;
   hooks?: {
-    /** Runs before the provider. Throw `AgentError` to deny the turn. */
+    /** Runs before the provider. Throw `agentError` to deny the turn. */
     admit?: (ctx: TurnContext<Subject, Context>) => Promise<void> | void;
     /** Runs immediately before `streamText` or `generateText`. */
     beforeProvider?: (

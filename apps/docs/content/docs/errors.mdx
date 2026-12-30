@@ -2,7 +2,16 @@
 title: Errors
 metaTitle: Agent error codes, HTTP status codes, and retries
 description: Use the error code to decide what to do next and the attempt ID to find the failed request.
-keywords: [HTTP errors, AgentError, QUOTA_EXCEEDED, TURN_IN_PROGRESS, onError]
+keywords:
+  [
+    HTTP errors,
+    AgentError,
+    agentError,
+    isAgentError,
+    QUOTA_EXCEEDED,
+    TURN_IN_PROGRESS,
+    onError,
+  ]
 icon: CircleExclamationPoint
 ---
 
@@ -48,17 +57,18 @@ the model runs.
 ## Background jobs
 
 [`agents.api.generate`](/docs/generate) throws an `AgentError`. It includes
-`status` along with `code`, `attemptId`, and `retryable`.
+`status` along with `code`, `attemptId`, and `retryable`. Narrow it with
+`isAgentError`.
 
 ```ts
-import { AgentError } from "@dimah-agent/server";
+import { isAgentError } from "@dimah-agent/server";
 import { agents } from "@/lib/agents";
 
 async function run(input: Parameters<typeof agents.api.generate>[0]) {
   try {
     return await agents.api.generate(input);
   } catch (error) {
-    if (error instanceof AgentError && error.code === "TURN_SETTLED") {
+    if (isAgentError(error) && error.code === "TURN_SETTLED") {
       return readSavedResult(
         input.subject.id,
         input.agent,
@@ -72,6 +82,16 @@ async function run(input: Parameters<typeof agents.api.generate>[0]) {
 
 Implement `readSavedResult` in your job system. The usage ledger stores
 the charge. Your app stores the generated text or structured result.
+
+Throw `agentError` from `authorize`, `prepareMessages`, or a plugin hook
+when the turn should stop with a known code. The helper sets the HTTP
+status from the same table as the handler.
+
+```ts
+import { agentError } from "@dimah-agent/server";
+
+throw agentError("CONTINUATION_FORBIDDEN");
+```
 
 ## Server reporting
 

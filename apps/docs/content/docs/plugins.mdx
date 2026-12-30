@@ -87,13 +87,13 @@ const metrics = {
 } satisfies AgentPlugin;
 ```
 
-| Hook             | When it runs                                               |
-| ---------------- | ---------------------------------------------------------- |
-| `admit`          | Before tool setup. Throw an `AgentError` to deny the turn. |
-| `beforeProvider` | After tool checks, just before the AI SDK runs.            |
-| `settle`         | On success or when interrupted work has reported usage.    |
-| `release`        | Setup stopped before any model call or tool execution.     |
-| `abandon`        | Work started and stopped without a usage report.           |
+| Hook             | When it runs                                            |
+| ---------------- | ------------------------------------------------------- |
+| `admit`          | Before tool setup. Throw `agentError` to deny the turn. |
+| `beforeProvider` | After tool checks, just before the AI SDK runs.         |
+| `settle`         | On success or when interrupted work has reported usage. |
+| `release`        | Setup stopped before any model call or tool execution.  |
+| `abandon`        | Work started and stopped without a usage report.        |
 
 The server calls `admit`, `beforeProvider`, and `settle` in installation
 order. It calls `release` and `abandon` in reverse order. If a plugin

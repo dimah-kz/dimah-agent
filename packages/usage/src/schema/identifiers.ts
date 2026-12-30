@@ -1,6 +1,5 @@
 import {
-  AgentError,
-  SERVER_ERROR_STATUS,
+  agentError,
   type TurnContext,
   type TurnTrigger,
 } from "@dimah-agent/server";
@@ -28,30 +27,20 @@ export function isTurnTrigger(value: unknown): value is TurnTrigger {
 
 export function assertTurnIds(ctx: TurnContext): void {
   if (!isUsageId(ctx.subject.id)) {
-    throw new AgentError(
-      "SUBJECT_REQUIRED",
-      SERVER_ERROR_STATUS.SUBJECT_REQUIRED,
-      "A valid subject id is required.",
-    );
+    throw agentError("SUBJECT_REQUIRED", "A valid subject id is required.");
   }
   if (!isUsageId(ctx.agent)) {
-    throw new AgentError(
-      "AGENT_UNKNOWN",
-      SERVER_ERROR_STATUS.AGENT_UNKNOWN,
-      "The agent name is invalid.",
-    );
+    throw agentError("AGENT_UNKNOWN", "The agent name is invalid.");
   }
   if (!isUsageId(ctx.userMessageId)) {
-    throw new AgentError(
+    throw agentError(
       "MESSAGE_ID_REQUIRED",
-      SERVER_ERROR_STATUS.MESSAGE_ID_REQUIRED,
       "A valid user message id or idempotency key is required.",
     );
   }
   if (!isUsageId(ctx.operationId)) {
-    throw new AgentError(
+    throw agentError(
       "OPERATION_ID_REQUIRED",
-      SERVER_ERROR_STATUS.OPERATION_ID_REQUIRED,
       "A valid operation ID is required.",
     );
   }

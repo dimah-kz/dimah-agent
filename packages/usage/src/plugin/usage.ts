@@ -1,4 +1,4 @@
-import { AgentError, SERVER_ERROR_STATUS } from "@dimah-agent/server";
+import { agentError } from "@dimah-agent/server";
 import type {
   AgentPlugin,
   AgentSubject,
@@ -267,9 +267,8 @@ export function usage<
             ...tokens,
           });
           if (result.status === "expired" || result.status === "not-liable") {
-            throw new AgentError(
+            throw agentError(
               "SETTLEMENT_FAILED",
-              SERVER_ERROR_STATUS.SETTLEMENT_FAILED,
               result.status === "expired"
                 ? "The hold expired before settlement."
                 : "The hold is no longer liable.",

@@ -12,7 +12,13 @@ export type {
 } from "./turn/begin";
 export type { AgentChatOptions, ChatEndEvent } from "./turn/chat";
 export type { TrustedContinuation } from "./turn/messages";
-export { AgentError, SERVER_ERROR_STATUS, type ServerErrorCode } from "./error";
+export {
+  AgentError,
+  SERVER_ERROR_STATUS,
+  agentError,
+  isAgentError,
+  type ServerErrorCode,
+} from "./error";
 export type { AgentErrorEvent, ErrorPhase, ErrorHandler } from "./turn/attempt";
 export { AGENT_ROUTES, type AgentRoute } from "./http/routes";
 export {
