@@ -63,14 +63,27 @@ export interface RecoveryInput {
 
 export type SettleInput = TurnKey & Omit<RecoveryInput, "id">;
 
-export type SettlementResult = {
-  status: "settled" | "already-settled" | "expired" | "not-liable";
+type InactiveStatus = "already-settled" | "expired" | "not-liable";
+
+export type SettlementResult = { status: "settled" | InactiveStatus };
+
+export type DeferExpiryResult = {
+  status: "deferred" | "unchanged" | InactiveStatus;
 };
+
+/** Explain why a write requiring a liable attempt could not proceed. */
+export function inactiveStatus(
+  hold: { status: string; closeReason: string | null } | null | undefined,
+): InactiveStatus {
+  if (hold?.closeReason === "expired") return "expired";
+  return hold?.status === "settled" ? "already-settled" : "not-liable";
+}
 
 export interface UsageLedger {
   admit(input: AdmitInput): Promise<void>;
   /** Replace the pending deadline with a liability deadline for this attempt. */
   markLiable(input: TurnKey, liableTtlMs: number): Promise<void>;
+  deferExpiry(id: string, until: Date): Promise<DeferExpiryResult>;
   settle(input: SettleInput): Promise<SettlementResult>;
   /** Only called if the provider never started, including a later hook denial. */
   release(input: TurnKey): Promise<void>;

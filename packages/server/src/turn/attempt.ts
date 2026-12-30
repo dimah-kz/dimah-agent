@@ -106,9 +106,10 @@ export class Attempt<Subject extends AgentSubject> {
         "RESULT_SAVE_FAILED",
         "The job result could not be saved.",
       );
-    if (isAgentError(error)) return error;
+    // A retryable plugin error here must never replay a completed job.
     if (this.phase === "settle")
       return agentError("SETTLEMENT_FAILED", "The turn could not be settled.");
+    if (isAgentError(error)) return error;
     if (this.signal?.aborted) {
       return this.signal.reason instanceof DOMException &&
         this.signal.reason.name === "TimeoutError"

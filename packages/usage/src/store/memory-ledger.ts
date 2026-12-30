@@ -2,6 +2,7 @@ import { compareIds, byExpiry } from "./expiry";
 import { asNumber, checkCapacity, usageError } from "./credits";
 import { historyApi, tokenFields, type HoldSnapshot } from "./history";
 import {
+  inactiveStatus,
   messageKey,
   operationKey,
   sourceFor,
@@ -194,11 +195,17 @@ export function createMemoryLedger(): UsageStore {
       hold.expiresAt = new Date(now.getTime() + liableTtlMs);
     },
 
+    async deferExpiry(id, until) {
+      const hold = history.get(id);
+      if (hold?.status !== "liable") return { status: inactiveStatus(hold) };
+      if (hold.expiresAt >= until) return { status: "unchanged" };
+      hold.expiresAt = new Date(until);
+      return { status: "deferred" };
+    },
+
     async settle(input) {
       const hold = matchingHold(input);
-      if (hold?.closeReason === "expired") return { status: "expired" };
-      if (hold?.status === "settled") return { status: "already-settled" };
-      if (hold?.status !== "liable") return { status: "not-liable" };
+      if (hold?.status !== "liable") return { status: inactiveStatus(hold) };
       close(hold, "usage", new Date(), input.credits);
       for (const field of tokenFields) hold[field] = input[field] ?? null;
       return { status: "settled" };

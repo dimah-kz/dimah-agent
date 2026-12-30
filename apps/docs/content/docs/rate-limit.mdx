@@ -2,18 +2,48 @@
 title: Request limits
 metaTitle: Rate limits for chat and background jobs
 description: Limit how often a user or team can start agent requests across workers with PostgreSQL or SQLite.
-keywords: [rateLimit, Retry-After, Kysely, request limits]
+keywords: [rateLimit, Retry-After, Kysely, Drizzle, request limits]
 icon: Timer
 ---
 
 The rate limit plugin counts chat requests and background jobs in the same fixed time windows.
 
+Use the same version of `@dimah-agent/server` and `@dimah-agent/rate-limit`.
+Choose one store and create its table in an application migration.
+
+## PostgreSQL with Drizzle
+
+```bash
+npm i @dimah-agent/rate-limit drizzle-orm@1.0.0-rc.6 pg
+```
+
+Re-export the counter table from the schema your Drizzle Kit configuration reads.
+
+```ts
+export { rateLimitTable } from "@dimah-agent/rate-limit/drizzle";
+```
+
+Generate and apply the migration, then use your existing Drizzle database.
+
+```ts
+import { drizzleRateLimitStore } from "@dimah-agent/rate-limit/drizzle";
+import { db } from "./db";
+
+export const store = drizzleRateLimitStore({ db, provider: "postgresql" });
+```
+
+Both adapters use the same `dimah_agent_rate_limit` table and primary key.
+If Kysely already created the table, keep it and record it in your migration
+history before applying further changes. Switching stores preserves active
+windows when both connections resolve to the same PostgreSQL schema.
+
+## PostgreSQL or SQLite with Kysely
+
 ```bash
 npm i @dimah-agent/rate-limit kysely
 ```
 
-Use the same version of `@dimah-agent/server` and `@dimah-agent/rate-limit`.
-Pass your existing Kysely instance for PostgreSQL or SQLite. Run this once in your app's migration.
+Run this once in your app's migration.
 
 ```ts
 import { createRateLimitTable } from "@dimah-agent/rate-limit/kysely";
@@ -22,15 +52,21 @@ import { db } from "./db";
 await createRateLimitTable(db);
 ```
 
+```ts
+import { kyselyRateLimitStore } from "@dimah-agent/rate-limit/kysely";
+import { db } from "./db";
+
+export const store = kyselyRateLimitStore(db);
+```
+
 ## Limit users and teams
+
+Import the store you configured in `./limits`.
 
 ```ts title="lib/agents.ts"
 import { dimahAgent } from "@dimah-agent/server";
 import { rateLimit } from "@dimah-agent/rate-limit";
-import { kyselyRateLimitStore } from "@dimah-agent/rate-limit/kysely";
-import { db } from "./db";
-
-const store = kyselyRateLimitStore(db);
+import { store } from "./limits";
 
 export const agents = dimahAgent({
   resolveSubject,

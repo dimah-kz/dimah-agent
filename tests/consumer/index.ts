@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parseAgentError } from "@dimah-agent/server/client";
 import { createTestAgent } from "@dimah-agent/server/testing";
 import { rateLimit } from "@dimah-agent/rate-limit";
 import { createMemoryRateLimitStore } from "@dimah-agent/rate-limit/testing";
@@ -138,6 +139,18 @@ assert.deepEqual(await file.json(), { path: "dir/report" });
 const denied = agentError("SUBJECT_REQUIRED", "Sign in.");
 assert.equal(denied.status, 401);
 assert.equal(isAgentError(denied), true);
+assert.equal(
+  parseAgentError(
+    new Error(
+      JSON.stringify({
+        code: denied.code,
+        message: denied.message,
+        retryable: denied.retryable,
+      }),
+    ),
+  )?.code,
+  "SUBJECT_REQUIRED",
+);
 
 type Job = Parameters<typeof agents.api.generate>[0];
 // @ts-expect-error Only names in the agent registry can start jobs.
@@ -189,6 +202,13 @@ assert.deepEqual(operation, {
   pruned: false,
 });
 const hold = await agents.usage.getHold({ id: result.attemptId });
+assert.deepEqual(
+  await agents.usage.deferExpiry({
+    id: result.attemptId,
+    until: new Date(Date.now() + 7_200_000),
+  }),
+  { status: "already-settled" },
+);
 assert.equal(hold?.metadata?.agents, "summary");
 assert.equal(hold?.budgets[0]?.maxOpenHolds, 2);
 

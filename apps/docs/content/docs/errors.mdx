@@ -8,6 +8,7 @@ keywords:
     AgentError,
     agentError,
     isAgentError,
+    parseAgentError,
     QUOTA_EXCEEDED,
     TURN_IN_PROGRESS,
     onError,
@@ -37,6 +38,28 @@ retry a whole turn for you. Check the [hold](/docs/usage/history#find-an-attempt
 if you use credits, and [reuse the same operation ID](/docs/usage/holds#retry-or-start-a-new-operation)
 when retrying. Routing and size errors can occur before an attempt gets
 an ID. A denied attempt may have an ID without a hold.
+
+## Chat errors in the browser
+
+Pass the error from `useChat` to `parseAgentError`.
+
+```ts
+import { parseAgentError } from "@dimah-agent/server/client";
+
+const failure = parseAgentError(error);
+if (failure?.code === "RATE_LIMITED" && failure.retryAfterSeconds) {
+  showCountdown(failure.retryAfterSeconds);
+}
+```
+
+The helper reads the transport's `responseBody` or, when absent, a JSON
+`message`. It returns `code`, `message`, `retryable`, and any `attemptId`
+or positive integer `retryAfterSeconds` in the response. Plugin codes pass
+through unchanged. The result omits request data and headers.
+
+Use a general error message when the helper returns `undefined`. Network
+errors, stream failures and malformed bodies can all lack a valid payload.
+Your app decides when to retry and how to translate the code.
 
 ## Server
 
@@ -69,7 +92,9 @@ The [rate limit plugin](/docs/rate-limit) checks the request frequency before to
 
 [`agents.api.generate`](/docs/generate) throws an `AgentError`. It includes
 `status` along with `code`, `attemptId`, and `retryable`. Narrow it with
-`isAgentError`.
+`isAgentError`. A successful job whose settlement fails throws
+`SETTLEMENT_FAILED` with `retryable: false`. Use the original error in
+`cause` or `onError` to diagnose the failure.
 
 ```ts
 import { isAgentError } from "@dimah-agent/server";
@@ -140,7 +165,7 @@ and session details out of logs. Only put public text in an explicit
 | `connect`, `policy`                           | Tool discovery and permissions.                  |
 | `prepareStep`, `stopWhen`                     | Per-step settings and stop conditions.           |
 | `provider`                                    | The AI SDK call, streaming, or cancellation.     |
-| `chatEnd`                                     | Your reply persistence callback.                 |
+| `chatEnd`, `onResult`                         | Your chat or job persistence callback.           |
 | `settle`, `release`, `abandon`                | Plugin cleanup and usage accounting.             |
 | `close`                                       | Tool connection cleanup.                         |
 

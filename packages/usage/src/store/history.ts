@@ -1,5 +1,5 @@
 import type { TurnTrigger } from "@dimah-agent/server";
-import { isUsageId } from "../schema/identifiers";
+import { isHoldId, isUsageId } from "../schema/identifiers";
 import { asNumber, usageError } from "./credits";
 import type { BudgetQuote, UsageMetadata } from "./ledger";
 
@@ -176,10 +176,6 @@ interface HistoryStore {
   prune(before: Date, limit: number): Promise<number>;
 }
 
-function validId(id: unknown): id is string {
-  return isUsageId(id) && id.length <= 36;
-}
-
 function date(input: Date): Date {
   if (!(input instanceof Date) || !Number.isFinite(input.getTime()))
     throw new RangeError("Invalid history date.");
@@ -243,7 +239,7 @@ function position(value: string): Position {
       if (
         Array.isArray(pair) &&
         Number.isSafeInteger(pair[0]) &&
-        validId(pair[1])
+        isHoldId(pair[1])
       ) {
         const result = { id: pair[1], createdAt: date(new Date(pair[0])) };
         if (cursor(result) === value) return result;
@@ -383,7 +379,7 @@ export function historyApi(store: HistoryStore): HistoryApi {
 
   return {
     async getHold({ id }) {
-      if (!validId(id)) throw new RangeError("Invalid hold id.");
+      if (!isHoldId(id)) throw new RangeError("Invalid hold id.");
       return (await store.read([id]))[0] ?? null;
     },
 

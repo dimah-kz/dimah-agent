@@ -83,7 +83,7 @@ export const GET = agents.handler;
 - `handler(request) → Response`. better-call routes `POST {basePath}/:agent`. `basePath` defaults to `/api/agent`. The body must be `application/json` and at most `maxRequestBodySize` bytes (default 1 MiB). The endpoint sets `disableBody` and the handler reads the body itself. Messages are checked with the AI SDK `validateUIMessages`. The response is the AI SDK UI message stream, or a JSON error before any stream byte.
 - `agents.routes` lists the routes the handler serves at runtime.
 - `api.generate({ agent, subject, prompt, idempotencyKey })` is the in-process call for a job. It uses the same begin path as `handler`. A job must not fake a `Request` and must not call `streamText` on its own.
-- The usage plugin exposes `recoverSettlement`, `budget`, `releaseExpired`, `getOperation`, `getHold`, `listHolds`, `summary`, `breakdown` and `pruneHistory` in server code. Only `budget` has an HTTP route.
+- The usage plugin exposes `recoverSettlement`, `deferExpiry`, `budget`, `releaseExpired`, `getOperation`, `getHold`, `listHolds`, `summary`, `breakdown` and `pruneHistory` in server code. Only `budget` has an HTTP route.
 - The browser stays on `useChat`.
 
 `connect` attaches the MCP credential. The library does not see a raw token and does not store one. `policy` returns the allow-list. The server deletes every other tool before the model call. `activeTools` alone is not enough: `prepareStep` can turn a tool back on in a later step. If the app supplies `prepareStep`, the server wraps it and intersects the allow-list on every step.
@@ -103,7 +103,7 @@ Both plugins depend on the server. They can run independently or together.
 | ------------------------- | --------------------------------------------------------------------------------- | ------- |
 | `@dimah-agent/server`     | `dimahAgent`, `handler`, `api.generate`, agents, tool allow-list, the plugin host | First   |
 | `@dimah-agent/usage`      | `usage()`, the ledger, the FumaDB schema, budget reads, release of expired holds  | First   |
-| `@dimah-agent/rate-limit` | `rateLimit()`, shared request windows and the optional Kysely adapter             | Third   |
+| `@dimah-agent/rate-limit` | `rateLimit()`, shared request windows and optional Kysely and Drizzle adapters    | Third   |
 | `@dimah-agent/react`      | A browser surface `useChat` cannot cover                                          | Later   |
 | `@dimah-agent/cli`        | A starter worth maintaining                                                       | Later   |
 | Framework adapters        | A framework that cannot mount the `Response` from `handler`                       | Later   |
@@ -265,6 +265,13 @@ Build in this order. Do not start a later row while the row above does not work.
 - Report the SDK finish reason, loop outcome, completed step count and all matching stop conditions on jobs, saved results and server-side chat completion. Keep the SDK in charge of evaluating conditions once. Keep the UI stream unchanged.
 - Apply optional total and per-name execution caps from policy to one attempt. Count local executions, including approved calls and MCP, before dispatch. A failed call consumes its slot. Exhausted tools leave the next step's allow-list. A parallel excess call becomes a tool error and ends the loop at the next SDK stop check. Reject limits on tools the server cannot execute.
 - Report settlement excess above individual holds and credits kept after liable expiry in summaries and groups, using existing retained attempts and the existing schema.
+
+### Job recovery, client errors and shared counters
+
+- Give `onResult` a structured clone of the validated job result. Failure to copy or persist it still settles reported usage. After a successful job, classify settlement failures as non-retryable `SETTLEMENT_FAILED` and keep the original cause for server diagnostics. An earlier error takes priority.
+- Let a trusted worker extend one liable attempt's deadline with `deferExpiry`. Keep the credits and open slot. Check state and deadline on both the extension and the expiry write. The app owns the recovery queue and its deadline.
+- Decode pre-stream transport errors through the dependency-free `@dimah-agent/server/client` entry. Leave display and retry decisions to the app.
+- The optional Drizzle PostgreSQL store and Kysely store share the same counters and transaction rules. The app runs migrations. Drizzle Kit can read the exported table definition directly.
 
 ## Open
 

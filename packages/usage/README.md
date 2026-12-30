@@ -193,6 +193,11 @@ Once a model or tool may have run, cleanup keeps the full amount of an
 expired hold. [Choose timeouts](https://agent.dimah.dev/docs/usage/budgets#clean-up-expired-holds)
 that leave enough time to finish and record the charge.
 
+If a recovery worker needs longer, call
+[`agents.usage.deferExpiry({ id, until })`](https://agent.dimah.dev/docs/usage/holds#give-one-attempt-more-time)
+with the exact attempt ID and a future date. Only that liable hold keeps
+its reservation and slot for longer. Other expired holds can still close.
+
 ## Handle retries and failed writes
 
 - [Retry the same operation](https://agent.dimah.dev/docs/usage/holds) with the original operation ID or job key. Save the generated text in your app so you can return it when you receive `TURN_SETTLED`.

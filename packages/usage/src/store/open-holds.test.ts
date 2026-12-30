@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { currentOrm } from "../fuma-db";
+import { usageApi } from "../plugin/api";
 import { testDatabases } from "../test/databases";
 import { createFumaLedger } from "./fuma-ledger";
 import type { AdmitInput, BudgetQuote, UsageStore } from "./ledger";
@@ -133,15 +134,107 @@ async function checkCapacity(ledger: UsageStore) {
   });
 }
 
+async function checkDeferral(ledger: UsageStore) {
+  const api = usageApi(ledger);
+  const team = { id: "team", limit: 100, maxOpenHolds: 2 };
+  const released = turn("released", team);
+  await ledger.admit(released);
+  await ledger.release(released);
+  const billed = turn("billed", team);
+  const pending = turn("other", team);
+  const id = billed.holdId;
+  const now = new Date(Date.now() + 120_000);
+  const until = new Date(+now + 60_000);
+  await ledger.admit(billed);
+  await ledger.markLiable(billed, 1_000);
+  await ledger.admit(pending);
+  for (const other of ["missing", released.holdId, pending.holdId]) {
+    expect(await api.deferExpiry({ id: other, until })).toEqual({
+      status: "not-liable",
+    });
+  }
+  const deadline = new Date(until);
+  const extension = api.deferExpiry({ id, until: deadline });
+  deadline.setTime(0);
+  expect(await extension).toEqual({ status: "deferred" });
+  for (const earlier of [now, until]) {
+    expect(await api.deferExpiry({ id, until: earlier })).toEqual({
+      status: "unchanged",
+    });
+  }
+  expect(await api.getHold({ id })).toMatchObject({
+    status: "liable",
+    expiresAt: until,
+  });
+  expect(await api.releaseExpired({ now, limit: 1 })).toEqual({
+    released: 1,
+    kept: 0,
+  });
+  expect(await api.budget(team)).toMatchObject({ used: 10, openHolds: 1 });
+  await expect(
+    ledger.admit(turn("blocked", { ...team, maxOpenHolds: 1 })),
+  ).rejects.toMatchObject(full);
+  expect(await api.recoverSettlement({ id, credits: 3 })).toEqual({
+    status: "settled",
+  });
+  expect(await api.deferExpiry({ id, until })).toEqual({
+    status: "already-settled",
+  });
+  expect(await api.budget(team)).toMatchObject({ used: 3, openHolds: 0 });
+
+  const late = turn("late", team);
+  await ledger.admit(late);
+  await ledger.markLiable(late, 1_000);
+  await api.deferExpiry({ id: late.holdId, until });
+  expect(await api.releaseExpired({ now: new Date(+until - 1) })).toEqual({
+    released: 0,
+    kept: 0,
+  });
+  expect(await api.releaseExpired({ now: until })).toEqual({
+    released: 0,
+    kept: 1,
+  });
+  expect(
+    await api.deferExpiry({ id: late.holdId, until: new Date(+until + 1) }),
+  ).toEqual({ status: "expired" });
+  expect(await api.recoverSettlement({ id: late.holdId, credits: 3 })).toEqual({
+    status: "expired",
+  });
+  expect(await api.budget(team)).toMatchObject({ used: 13, openHolds: 0 });
+}
+
+it("rejects invalid attempt IDs and non-future deadlines", async () => {
+  const api = usageApi(createMemoryLedger());
+  for (const id of ["", " ", "a".repeat(37), "bad\0id"]) {
+    await expect(
+      api.deferExpiry({ id, until: new Date(Date.now() + 60_000) }),
+    ).rejects.toThrow(RangeError);
+  }
+  for (const until of [new Date(0), new Date(), new Date(NaN)]) {
+    await expect(api.deferExpiry({ id: "attempt", until })).rejects.toThrow(
+      RangeError,
+    );
+  }
+});
+
 describe.each([...testDatabases, { name: "memory", create: undefined }])(
   "$name open holds",
   (factory) => {
-    it("reserves every slot atomically and frees each slot exactly once", async () => {
+    it.each([
+      [
+        "reserves every slot atomically and frees each slot exactly once",
+        checkCapacity,
+      ],
+      [
+        "defers only one liable attempt and preserves the deadline across retries",
+        checkDeferral,
+      ],
+    ] as const)("%s", async (_, check) => {
       expect.hasAssertions();
-      if (!factory.create) return checkCapacity(createMemoryLedger());
+      if (!factory.create) return check(createMemoryLedger());
       const { client, close } = await factory.create();
       try {
-        await checkCapacity(createFumaLedger(client));
+        await check(createFumaLedger(client));
       } finally {
         await close();
       }

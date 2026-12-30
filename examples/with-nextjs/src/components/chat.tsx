@@ -1,6 +1,7 @@
 "use client";
 
 import { useChat } from "@ai-sdk/react";
+import { parseAgentError } from "@dimah-agent/server/client";
 import { DefaultChatTransport } from "ai";
 import {
   ArrowUpIcon,
@@ -83,21 +84,11 @@ const suggestions = [
 ];
 
 function turnError(error: Error) {
-  try {
-    const body = JSON.parse(error.message) as {
-      message?: string;
-      code?: string;
-      retryAfterSeconds?: number;
-    };
-    if (body.retryAfterSeconds)
-      return `${body.code} · Retry in ${body.retryAfterSeconds}s.`;
-    if (typeof body.message === "string" && body.message.length > 0) {
-      return body.code ? `${body.code} · ${body.message}` : body.message;
-    }
-  } catch {
-    // The SDK reports the response body as the error message.
-  }
-  return error.message;
+  const body = parseAgentError(error);
+  if (!body) return "The reply could not be completed.";
+  if (body.retryable && body.retryAfterSeconds)
+    return `${body.code} · Retry in ${body.retryAfterSeconds}s.`;
+  return `${body.code} · ${body.message}`;
 }
 
 function messageText(parts: { type: string; text?: string }[]) {

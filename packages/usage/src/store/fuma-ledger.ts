@@ -12,9 +12,11 @@ import {
   type UsageOrm as Orm,
 } from "../fuma-db";
 import {
+  inactiveStatus,
   sourceFor,
   type AdmitInput,
   type BudgetQuote,
+  type DeferExpiryResult,
   type OperationKey,
   type OperationSnapshot,
   type TurnKey,
@@ -117,6 +119,37 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
       );
     },
 
+    deferExpiry(id, until) {
+      return withStore((db) =>
+        db.transaction(async (tx): Promise<DeferExpiryResult> => {
+          // Expiry rechecks this deadline on its closing write, even if a
+          // worker selected the attempt before this extension committed.
+          const { count } = await tx.updateMany("usageHold", {
+            where: (b) =>
+              b.and(
+                b("id", "=", id),
+                b("active", "=", true),
+                b("status", "=", "liable"),
+                b("expiresAt", "<", until),
+              ),
+            set: { expiresAt: until },
+          });
+          if (count === 1) return { status: "deferred" };
+          const hold = await tx.findFirst("usageHold", {
+            select: ["status", "active", "closeReason", "expiresAt"],
+            where: (b) => b("id", "=", id),
+          });
+          if (
+            hold?.active &&
+            hold.status === "liable" &&
+            hold.expiresAt >= until
+          )
+            return { status: "unchanged" };
+          return { status: inactiveStatus(hold) };
+        }),
+      );
+    },
+
     settle(input) {
       return withStore((db) =>
         db.transaction(async (tx): Promise<SettlementResult> => {
@@ -141,11 +174,7 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
                 b("userMessageId", "=", input.userMessageId),
               ),
           });
-          if (hold?.closeReason === "expired") return { status: "expired" };
-          return {
-            status:
-              hold?.status === "settled" ? "already-settled" : "not-liable",
-          };
+          return { status: inactiveStatus(hold) };
         }),
       );
     },

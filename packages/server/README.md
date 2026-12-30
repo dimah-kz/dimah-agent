@@ -144,3 +144,8 @@ Match the `x-dimah-attempt-id` response header or a job's `attemptId` to
 your logs. Use the [error code](https://agent.dimah.dev/docs/errors) to decide
 what to show the caller. Configure `onError` to catch failures that happen
 after a stream starts.
+
+In the browser, pass the chat error to
+[`parseAgentError`](https://agent.dimah.dev/docs/errors#chat-errors-in-the-browser)
+from `@dimah-agent/server/client`. It reads the pre-stream error code,
+retry hint and optional delay without loading the server runtime.
