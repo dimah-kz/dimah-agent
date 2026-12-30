@@ -154,19 +154,46 @@ The report covers all matching attempts created in December, even if they
 closed in January. Each hold counts once in each linked budget. The
 `status`, `limit`, and `cursor` options apply only to `listHolds`.
 
-| Result                                                   | Meaning                                                     |
-| -------------------------------------------------------- | ----------------------------------------------------------- |
-| `counts`                                                 | Number of retained attempts in each state.                  |
-| `reservedCredits`                                        | Amount currently held by pending and liable attempts.       |
-| `settledCredits`                                         | Final charges, including expired liable holds.              |
-| `inputTokens`, `outputTokens`                            | Sums of reported counts across settlements.                 |
-| `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens` | Details already included in the corresponding token totals. |
-| `unreported`                                             | Settlements with neither an input nor an output count.      |
+| Result                                                   | Meaning                                                         |
+| -------------------------------------------------------- | --------------------------------------------------------------- |
+| `counts`                                                 | Number of retained attempts in each state.                      |
+| `reservedCredits`                                        | Amount currently held by pending and liable attempts.           |
+| `settledCredits`                                         | Final charges, including expired liable holds.                  |
+| `inputTokens`, `outputTokens`                            | Sums of reported counts across settlements.                     |
+| `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens` | Details already included in the corresponding token totals.     |
+| `unreported`                                             | Settlements with neither an input nor an output count.          |
+| `overHoldCount`                                          | Settled attempts whose final charge exceeded the original hold. |
+| `overHoldCredits`                                        | Sum of the excess credits on those attempts.                    |
+| `expiredLiableCount`                                     | Liable attempts whose full hold was kept at expiry.             |
+| `expiredLiableCredits`                                   | Credits kept from those liable holds.                           |
 
 A token sum is `null` if no settlement supplied that field. Reports scan
 retained history in batches, so they can reflect changes during the scan.
 For the current balance, use [`budget`](/docs/usage/budgets). It includes
 charges whose details you've pruned.
+
+## Check your hold size
+
+```ts
+const { groups } = await agents.usage.breakdown({ budgetId, by: "agent" });
+for (const group of groups) {
+  console.info(group.key, {
+    aboveHold: group.overHoldCount,
+    excessCredits: group.overHoldCredits,
+    keptAtExpiry: group.expiredLiableCredits,
+  });
+}
+```
+
+Suppose two turns each reserve 100 credits and cost 130 and 70. One
+exceeded its hold by 30, so `overHoldCount` is 1 and `overHoldCredits`
+is 30. The smaller charge leaves that excess intact. The full 200
+credits already appear in `settledCredits`.
+
+An expired liable hold contributes to both `expiredLiableCount` and
+`unreported`. A successful turn without a token report can also count
+as unreported. Expired pending holds are refunded and count as released.
+These figures cover retained attempts, just like the rest of the report.
 
 ## Break down a shared budget
 

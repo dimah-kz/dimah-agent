@@ -51,6 +51,10 @@ The callback also receives `context`, `attemptId`, `operationId`,
 A request abort can still interrupt generation, so check `outcome` before
 marking a reply complete.
 
+Use `stepCount`, `stoppedBy` and [`stopReasons`](/docs/turn#find-out-why-the-agent-stopped)
+to distinguish an answer from a stop after a tool call. A completed stream
+can contain only tool parts. Save the details you need in your app.
+
 The stream waits for `onEnd`. If a save fails, [`onError`](/docs/errors#server-reporting)
 receives the `chatEnd` phase. This leaves any usage charge intact.
 The usage ledger stores no messages.

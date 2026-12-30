@@ -122,8 +122,10 @@ Each hook receives a read-only `TurnContext`. The public types
 | `abortSignal`                               | Cancellation during setup. Always finish cleanup even if it fires.                                                  |
 | `usage`, `steps`                            | Totals and ordered [step details](/docs/usage/quote#price-different-models-in-one-turn) on `stopWhen` and `settle`. |
 
-The SDK evaluates stop conditions together. A plugin receives a copy of
-the completed step metrics and the generation signal during `stopWhen`.
+The SDK evaluates stop conditions together. A plugin receives the generation
+signal during `stopWhen`. Each `stopWhen` and `settle` callback receives its
+own copy of the usage totals and step metrics. Changing a count in an observer
+cannot change another plugin's charge or the job's returned usage.
 Leave writes to settlement. See [cost controls](/docs/usage/quote#stop-before-another-model-step).
 
 ## Endpoints

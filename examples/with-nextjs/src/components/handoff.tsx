@@ -56,8 +56,9 @@ export function Handoff({
       <CardContent className="flex flex-col gap-3 text-sm" aria-live="polite">
         {generated ? (
           <>
-            <p>{result.text}</p>
+            <p>{result.text || "The job ended without a text answer."}</p>
             <div className="flex flex-col gap-1 text-muted-foreground">
+              <p>{result.details}</p>
               <p>
                 {result.recovered
                   ? "Saved result · No new charge"
@@ -70,7 +71,7 @@ export function Handoff({
           <p className="text-muted-foreground">
             {replyId
               ? "Retry the job to recover its result without a second charge."
-              : "Send a chat message to enable the job."}
+              : "The job needs a text reply. Ask the agent a question to get one."}
           </p>
         )}
         {error ? (

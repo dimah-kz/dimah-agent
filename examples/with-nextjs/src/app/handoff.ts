@@ -4,7 +4,7 @@ import { isAgentError } from "@dimah-agent/server";
 import { headers } from "next/headers";
 import { getAgents } from "@/lib/agents";
 import { auth } from "@/lib/auth";
-import { appDb } from "@/lib/replies";
+import { appDb, turnLabel } from "@/lib/replies";
 
 export async function runHandoff(replyId: string) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -24,7 +24,8 @@ export async function runHandoff(replyId: string) {
     .where("subject", "=", subject.id)
     .where("id", "=", replyId)
     .executeTakeFirst();
-  if (!reply) return { error: "This reply has not been saved." };
+  if (!reply?.text.trim())
+    return { error: "This turn has no saved text to summarize." };
 
   // This is the same call a queue worker makes on each delivery.
   const agents = await getAgents();
@@ -41,13 +42,14 @@ export async function runHandoff(replyId: string) {
         return { error: "The first attempt is still open. Retry shortly." };
       const saved = await db
         .selectFrom("handoffs")
-        .select("text")
+        .select(["text", "details"])
         .where("attempt", "=", existing.attemptId)
         .executeTakeFirst();
       if (!saved)
         return { error: "The charge settled without a saved handoff." };
       return {
         text: saved.text,
+        details: saved.details,
         attemptId: existing.attemptId,
         recovered: true,
       };
@@ -60,15 +62,24 @@ export async function runHandoff(replyId: string) {
       prompt:
         "Write a one-sentence shift handoff for this support reply.\n" +
         reply.text,
-      async onResult({ attemptId, text }) {
+      async onResult(saved) {
         await db
           .insertInto("handoffs")
-          .values({ attempt: attemptId, text })
+          .values({
+            attempt: saved.attemptId,
+            text: saved.text,
+            details: turnLabel(saved),
+          })
           .onConflict((c) => c.column("attempt").doNothing())
           .execute();
       },
     });
-    return { text: result.text, attemptId: result.attemptId, recovered: false };
+    return {
+      text: result.text,
+      details: turnLabel(result),
+      attemptId: result.attemptId,
+      recovered: false,
+    };
   } catch (error) {
     if (!isAgentError(error)) throw error;
     const wait = error.retryAfterSeconds;

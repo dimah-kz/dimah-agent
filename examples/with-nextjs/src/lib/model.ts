@@ -1,5 +1,6 @@
 import { openai } from "@ai-sdk/openai";
 import { MockLanguageModelV4 } from "ai/test";
+import { PARALLEL_SEARCH } from "./session";
 
 interface MockCall {
   prompt: { role: string }[];
@@ -25,7 +26,7 @@ function hasSearchTool(options: MockCall) {
 }
 
 function sawToolResult(options: MockCall) {
-  return options.prompt.some((message) => message.role === "tool");
+  return options.prompt.at(-1)?.role === "tool";
 }
 
 function textStream(text: string) {
@@ -91,12 +92,24 @@ export function demoModel() {
           stream: new ReadableStream({
             start(controller) {
               controller.enqueue({ type: "stream-start", warnings: [] });
-              controller.enqueue({
-                type: "tool-call",
-                toolCallId: "call-1",
-                toolName: "search_code",
-                input: JSON.stringify({ query: "credit hold" }),
-              });
+              const last = options.prompt.at(-1);
+              const parallel =
+                last?.role === "user" &&
+                last.content.some(
+                  (part) =>
+                    part.type === "text" && part.text === PARALLEL_SEARCH,
+                );
+              const queries = parallel
+                ? ["credit hold", "settlement"]
+                : ["credit hold"];
+              for (const query of queries) {
+                controller.enqueue({
+                  type: "tool-call",
+                  toolCallId: crypto.randomUUID(),
+                  toolName: "search_code",
+                  input: JSON.stringify({ query }),
+                });
+              }
               controller.enqueue({
                 type: "finish",
                 finishReason: { unified: "tool-calls", raw: "tool-calls" },

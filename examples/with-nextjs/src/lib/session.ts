@@ -5,6 +5,7 @@ export const MONTHLY_LIMIT = 200;
 export const TURN_HOLD = 110;
 export const REQUEST_LIMIT = 3;
 export const WINDOW_SECONDS = 20;
+export const PARALLEL_SEARCH = "Run two searches at once";
 
 export function monthBudget(subjectId: string) {
   return `month:${subjectId}:${new Date().toISOString().slice(0, 7)}`;

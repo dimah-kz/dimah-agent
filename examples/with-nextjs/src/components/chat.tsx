@@ -64,7 +64,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
-import { DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD } from "@/lib/session";
+import {
+  DEMO_EMAIL,
+  DEMO_NAME,
+  DEMO_PASSWORD,
+  PARALLEL_SEARCH,
+} from "@/lib/session";
 
 interface ChatUser {
   id: string;
@@ -74,6 +79,7 @@ interface ChatUser {
 const suggestions = [
   "What does this agent do?",
   "Search the repository for credit hold",
+  PARALLEL_SEARCH,
 ];
 
 function turnError(error: Error) {
@@ -172,9 +178,7 @@ export function ChatApp({
   });
   const busy = status === "submitted" || status === "streaming";
   const canSend = input.trim().length > 0 && !busy;
-  const reply = messages.findLast(
-    (message) => message.role === "assistant" && messageText(message.parts),
-  );
+  const reply = messages.findLast((message) => message.role === "assistant");
 
   useEffect(() => {
     if (!copiedId) return;
@@ -295,7 +299,7 @@ export function ChatApp({
                 <CardHeader className="border-b py-(--card-spacing)">
                   <CardTitle>Support agent</CardTitle>
                   <CardDescription>
-                    Chat can search the repository through MCP.
+                    Chat can search the repository once per turn through MCP.
                   </CardDescription>
                   <CardAction>
                     <Button variant="outline" onClick={() => void signOut()}>
@@ -538,10 +542,17 @@ export function ChatApp({
             </MessageScrollerProvider>
           </div>
           <aside className="flex min-w-0 flex-col gap-4">
-            <Credits userId={user.id} status={status} revision={revision} />
+            <Credits
+              userId={user.id}
+              status={status}
+              revision={revision}
+              replyId={reply?.id}
+            />
             <Handoff
               key={reply?.id}
-              replyId={reply?.id}
+              replyId={
+                reply && messageText(reply.parts).trim() ? reply.id : undefined
+              }
               disabled={busy || racing}
               refresh={refreshBudget}
             />

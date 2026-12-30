@@ -62,6 +62,49 @@ If setup fails before any model call or tool execution, the server releases
 the reservation. If work starts and then stops, the charge depends on
 [which steps reported usage](/docs/usage/holds#interrupted-turns).
 
+## Find out why the agent stopped
+
+```ts
+const result = await agents.api.generate(job);
+const stoppedForCost = result.stopReasons.some(
+  (reason) => reason.type === "plugin" && reason.pluginId === "usage",
+);
+if (stoppedForCost) {
+  console.info("The usage rule stopped this job", result.attemptId);
+}
+```
+
+Read these fields on a job result, in [`onResult`](/docs/generate#save-and-recover-a-result)
+or in [`chat.onEnd`](/docs/chat-history#save-the-assistant-message).
+
+| Field          | Meaning                                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `finishReason` | How the last model call ended, such as `stop`, `length` or `tool-calls`. Optional for chat.                                 |
+| `stoppedBy`    | Why the SDK ended its loop, when reported. Values include `model`, `approval`, `tool-without-execute` and `stop-condition`. |
+| `stepCount`    | Number of completed model steps, including steps without a token report.                                                    |
+| `stopReasons`  | Matching server conditions when `stoppedBy` is `stop-condition`. Otherwise an empty array.                                  |
+
+A completed stream can end with a tool result and no text. For example,
+a refund can succeed just as a step limit is reached. Check the tool result
+before deciding whether the operation needs any more work.
+
+The SDK checks conditions only when it can continue. A final answer at
+step eight can end naturally even when `maxSteps` is eight. Several
+conditions can match at once. The server reports them in this order,
+regardless of how long each callback takes.
+
+| `StopReason`                      | What happened                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `{ type: "maxSteps" }`            | The configured step ceiling stopped the loop.                                                                  |
+| `{ type: "maxToolCalls" }`        | The turn had no slots left for a requested tool execution.                                                     |
+| `{ type: "toolLimit", toolName }` | A [named tool limit](/docs/tools#limit-tool-executions) blocked a call. Names are sorted and listed once each. |
+| `{ type: "agent", index }`        | An agent condition matched. The index starts at zero, including for a single condition.                        |
+| `{ type: "plugin", pluginId }`    | A plugin condition matched, in installation order. The app defines what each condition means.                  |
+
+Import `TurnDetails` and `StopReason` from `@dimah-agent/server` to type
+shared handlers. These details stay on the server. The browser receives
+the standard AI SDK stream.
+
 ## Tracing a retry
 
 A network retry is another **attempt** at the same operation. Keep the
