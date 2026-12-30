@@ -81,7 +81,14 @@ export function createAgentRouter<
       }
       assertJsonContentType(request);
       const body = await readCappedBody(request, options.maxRequestBodySize);
-      return new Request(request, { body });
+      // Next.js App Router wraps the request in a Proxy. Node rejects that
+      // wrapper as a Request input and tries to parse "[object Request]".
+      return new Request(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body,
+        signal: request.signal,
+      });
     },
     onResponse(response, request) {
       if (response.status !== 404 || response.body !== null) return;
