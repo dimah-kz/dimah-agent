@@ -85,9 +85,8 @@ describe("dimahAgent handler", () => {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    expect(() => new Request(proxied, { body: "{}" })).toThrow(
-      /Failed to parse URL/,
-    );
+    // Node rejects a Proxy as a Request input. The message differs by version.
+    expect(() => new Request(proxied, { body: "{}" })).toThrow();
     const response = await agents.handler(proxied);
     expect(response.status).toBe(401);
     await expect(response.json()).resolves.toMatchObject({
