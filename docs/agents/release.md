@@ -20,15 +20,16 @@ Or write `.tegami/YYYY-MM-DD-slug.md` with `@dimah-agent/server` or `@dimah-agen
 
 ## Bump types
 
-| Type  | When                                               |
-| ----- | -------------------------------------------------- |
-| patch | Fix, or an internal change with no consumer effect |
-| minor | Backward-compatible feature                        |
-| major | Breaking API, types, or consumer contract          |
+Both packages stay on `0.x` while the public API is in development.
 
-The first npm release of both packages is `0.1.0`. Use a minor bump for the initial feature set. The database schema has its own version, `1.2.0`.
+| Type  | When                                                                   |
+| ----- | ---------------------------------------------------------------------- |
+| patch | Backward-compatible fix or internal change                             |
+| minor | Feature or breaking change to the API, types, schema or other contract |
 
-After the first release, the maintainer picks the bump. A breaking change is a `major` and is listed under `#### Breaking changes`.
+List every break under `#### Breaking changes`. The usage schema has its own version, `1.2.0`.
+
+The `zeroMajorOnly` plugin in [scripts/tegami.mts](../../scripts/tegami.mts) rejects any version outside `0.x` before applying a draft or publishing a lock. This includes `--no-checks` and the CI dry run. Only remove the guard in a reviewed change with explicit maintainer approval for a stable release. Both npm packages already used `1.0.0` in a premature release. Choose an unused version and account for consumers with `^1.0.0` when planning that release.
 
 ## Before a version
 

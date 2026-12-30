@@ -45,6 +45,7 @@ jobs:
 
       - run: pnpm format:check
       - run: pnpm sherif
+      - run: node scripts/check-release.mts
       - run: pnpm build
       - run: pnpm check-packages
       - run: pnpm lint

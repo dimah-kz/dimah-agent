@@ -51,6 +51,31 @@ if (
 
 const active: ReleaseLine = line ?? { distTag: "latest" };
 
+function requireZeroMajor(name: string, version: string | undefined) {
+  if (!version?.startsWith("0.")) {
+    throw new Error(
+      `Blocked ${name}@${version}. Releases must stay on 0.x. Use a minor bump for breaking changes. See docs/agents/release.md.`,
+    );
+  }
+}
+
+// Keep this guard until the maintainer explicitly approves a stable API.
+const zeroMajorOnly: TegamiPlugin = {
+  name: "zero-major-only",
+  initCliDraft(draft) {
+    for (const pkg of this.graph.getPackages()) {
+      const next = draft.getPackageDraft(pkg.id)?.bumpVersion(pkg);
+      requireZeroMajor(pkg.name, next ?? pkg.version);
+    }
+  },
+  // A publish from an existing lock can skip versioning entirely.
+  initPublishPlan() {
+    for (const pkg of this.graph.getPackages()) {
+      requireZeroMajor(pkg.name, pkg.version);
+    }
+  },
+};
+
 /** Build the package via Turbo immediately before npm publish. */
 function buildOnPublish(): TegamiPlugin {
   return {
@@ -88,6 +113,7 @@ const paper = tegami({
     },
   },
   plugins: [
+    zeroMajorOnly,
     buildOnPublish(),
     github({
       repo,

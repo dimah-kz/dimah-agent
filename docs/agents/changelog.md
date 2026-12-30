@@ -31,7 +31,7 @@ Lead: one or two sentences. Bullets start with `- **Name.**` and hold one fact.
 
 ## Breaking changes
 
-Every consumer break is a `#### Breaking changes` bullet. Lead with the action. A new required option and an error-code change are breaks. An additive export that keeps old calls working is not.
+Use a `minor` bump for breaking changes while the packages are on `0.x`. Every consumer break is a `#### Breaking changes` bullet. Lead with the action. A new required option and an error-code change are breaks. An additive export that keeps old calls working is not.
 
 ## Files
 
