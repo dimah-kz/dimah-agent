@@ -1,6 +1,6 @@
 {
   "name": "@dimah-agent/rate-limit",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Atomic request limits for dimah-agent chat and background jobs with PostgreSQL and SQLite.",
   "keywords": [
     "dimah-agent",
@@ -68,7 +68,7 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@dimah-agent/server": "0.5.0",
+    "@dimah-agent/server": "0.6.0",
     "kysely": "^0.29.8"
   },
   "peerDependenciesMeta": {
