@@ -1,5 +1,5 @@
 import { packageConfig } from "@workspace/tsdown-config";
 
 export default packageConfig({
-  entry: ["src/index.ts", "src/testing.ts"],
+  entry: ["src/index.ts", "src/client.ts", "src/testing.ts"],
 });

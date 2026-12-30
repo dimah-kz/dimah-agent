@@ -1,3 +1,5 @@
+import type { AgentErrorBody } from "./client";
+
 const AGENT_ERROR = Symbol.for("@dimah-agent/server.AgentError");
 
 /** Stable error codes. The HTTP status is part of the contract. */
@@ -70,7 +72,7 @@ export function errorResponse(error: AgentError): Response {
       attemptId: error.attemptId,
       retryable: error.retryable,
       retryAfterSeconds: error.retryAfterSeconds,
-    },
+    } satisfies AgentErrorBody,
     {
       status: error.status,
       headers:
