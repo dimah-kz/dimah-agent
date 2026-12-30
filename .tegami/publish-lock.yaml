@@ -1,17 +1,17 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Throw and narrow server errors from the package entry\n\n`@dimah-agent/server` exports `agentError` and `isAgentError`. App hooks can throw `agentError(\"CONTINUATION_FORBIDDEN\")` and keep the HTTP status from `SERVER_ERROR_STATUS`. `isAgentError` matches an `AgentError` from another copy of the package.\n"
-    filename: 2026-12-30-error-helpers.md
+  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: major\n---\n\n### Limit simultaneous turns on each budget\n\nSet `maxOpenHolds` on a budget in `quote` to cap pending and liable turns across chat, jobs and server instances. If credits are available but all slots are taken, the server returns retryable `429 TOO_MANY_OPEN_HOLDS` before tools or the model start.\n\n- **Balances.** `agents.usage.budget()` returns `openHolds` and the last admitted `maxOpenHolds`. Uncapped turns still count while open.\n- **Cleanup.** Settlement, release and expiry cleanup each free the slot when they close the hold.\n\n#### Breaking changes\n\n- **Database.** Upgrade to [usage schema 1.2.0](https://agent.dimah.dev/docs/usage/schema#upgrade-to-120) before serving traffic, even without a cap. Kysely's `migrate(client)` counts existing open holds. Include the documented backfill in Drizzle and Prisma migrations.\n- **Types.** Include `openHolds` and `maxOpenHolds` in manually constructed `BudgetSnapshot` values. Handle `TOO_MANY_OPEN_HOLDS` in exhaustive usage error handlers.\n"
+    filename: 2026-12-30-limit-open-holds.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: patch\n---\n\n### Chat POST works with the Next.js App Router request\n\n`agents.handler` rebuilds a POST from the request URL, headers, and body. A Next.js route can export the handler directly. A signed-out chat request returns `401 SUBJECT_REQUIRED`.\n"
-    filename: 2026-12-30-next-request-handler.md
+  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Compare usage across a shared budget\n\n`agents.usage.breakdown()` returns the total and a summary for each agent, subject, or source (chat or job) in one pass over retained attempts. It accepts the same filters as `summary()` and lists the groups with the most settled credits first.\n"
+    filename: 2026-12-30-usage-breakdown.md
     v: 0.0.0
 core:packages:
-  - changelogIds:
-      - 2026-12-30-error-helpers.md
-      - 2026-12-30-next-request-handler.md
-    id: npm:@dimah-agent/server
+  - id: npm:@dimah-agent/server
     updated: true
-  - id: npm:@dimah-agent/usage
+  - changelogIds:
+      - 2026-12-30-limit-open-holds.md
+      - 2026-12-30-usage-breakdown.md
+    id: npm:@dimah-agent/usage
     updated: true
 npm:packages:
   - distTag: latest

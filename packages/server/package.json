@@ -1,6 +1,6 @@
 {
   "name": "@dimah-agent/server",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "TypeScript backend for Vercel AI SDK agents. Define models and tool permissions once for streaming chat and background jobs.",
   "keywords": [
     "ai-sdk",
