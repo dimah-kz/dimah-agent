@@ -107,6 +107,7 @@ export async function generateMetadata(
         ...blogFeed,
       },
     },
+    authors: post?.authors.map(({ name, url }) => ({ name, url })),
     description: page.data.description,
     keywords: [...pageBrandKeywords, ...(page.data.tags ?? [])],
     openGraph: {

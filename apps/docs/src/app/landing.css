@@ -380,12 +380,16 @@
   }
 }
 
+@media (max-width: 40rem) {
+  .site-footer > div {
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+}
+
 @media (max-width: 33rem) {
   .server-art {
     margin-top: 0.5rem;
-  }
-  .site-footer > div {
-    flex-direction: column;
   }
 }
 

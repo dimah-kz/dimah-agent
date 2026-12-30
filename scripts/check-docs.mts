@@ -32,7 +32,7 @@ for (const [, href] of entries) {
   offset = position + body.length;
   assert.doesNotMatch(
     body,
-    /<\/?(?:Cards?|AuthorQuote|ErrorCodeTable)\b|^#+ .*\[step\]/m,
+    /<\/?(?:Cards?|AuthorQuote|Founders|ErrorCodeTable)\b|^#+ .*\[step\]/m,
     path,
   );
   pages.set(path, await get(path, "text/html"));

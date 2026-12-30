@@ -10,11 +10,11 @@ import {
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthorQuote } from "@/components/author-quote";
+import { Founders } from "@/components/founders";
 import { CachedCode } from "@/components/home/cached-code";
 import { CodeTabs } from "@/components/home/code-tabs";
 import { ServerArt } from "@/components/home/server-art";
 import { Logo } from "@/components/logo";
-import { siteAuthor } from "@/lib/author";
 import {
   appName,
   exampleUrl,
@@ -204,19 +204,22 @@ export default function HomePage() {
       </div>
       <footer className="site-footer">
         <div>
-          <Link
-            href="/"
-            className="flex items-center gap-2 font-semibold tracking-tight text-fd-foreground"
+          <nav
+            className="flex flex-wrap items-center justify-center gap-4 sm:gap-6"
+            aria-label="Footer"
           >
-            <Logo size={23} /> {appName}
-          </Link>
-          <nav className="flex gap-5" aria-label="Footer">
+            <Link
+              href="/"
+              className="flex items-center gap-2 font-semibold tracking-tight text-fd-foreground"
+            >
+              <Logo size={23} /> {appName}
+            </Link>
             <a href={`${githubRepoUrl()}/blob/${gitConfig.branch}/LICENSE`}>
               MIT license
             </a>
             <a href={githubRepoUrl()}>GitHub</a>
-            <a href={siteAuthor.url}>{siteAuthor.name}</a>
           </nav>
+          <Founders />
         </div>
       </footer>
     </>
