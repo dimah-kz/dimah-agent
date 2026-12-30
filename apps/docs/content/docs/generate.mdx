@@ -35,6 +35,11 @@ Save the summary with that ID if a retry needs to retrieve it. The
 [usage plugin](/docs/usage) can prevent a second charge, but it doesn't
 keep the generated text.
 
+The result includes `finishReason`, `stoppedBy`, `stepCount` and
+[`stopReasons`](/docs/turn#find-out-why-the-agent-stopped). A tool loop can
+finish without any text. Check those fields before treating an empty
+string as a completed summary.
+
 ## Input
 
 The worker calls `agents.api.generate` without an HTTP request.
@@ -131,8 +136,21 @@ const result = await agents.api.generate({
   subject: { id: job.userId },
   prompt: job.transcript,
   idempotencyKey: job.id,
-  async onResult({ attemptId, text }) {
-    await results.put(attemptId, text);
+  async onResult({
+    attemptId,
+    text,
+    finishReason,
+    stoppedBy,
+    stepCount,
+    stopReasons,
+  }) {
+    await results.put(attemptId, {
+      text,
+      finishReason,
+      stoppedBy,
+      stepCount,
+      stopReasons,
+    });
   },
 });
 ```

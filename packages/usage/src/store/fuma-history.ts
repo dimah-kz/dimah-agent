@@ -20,6 +20,7 @@ function nullable(value: bigint | null) {
 function metrics(
   row: Record<(typeof tokenFields)[number], bigint | null> & {
     status: string;
+    closeReason: string | null;
     reservedCredits: bigint;
     settledCredits: bigint | null;
   },
@@ -35,6 +36,7 @@ function metrics(
   }
   return {
     status: status as HoldStatus,
+    closeReason: row.closeReason as HoldSnapshot["closeReason"],
     reservedCredits: asNumber(row.reservedCredits),
     settledCredits: nullable(row.settledCredits),
     inputTokens: nullable(row.inputTokens),
@@ -204,7 +206,6 @@ export function fumaHistory(
             liableAt: hold.liableAt,
             expiresAt: hold.expiresAt,
             closedAt: hold.closedAt,
-            closeReason: hold.closeReason as HoldSnapshot["closeReason"],
             budgets,
             ...metrics(hold),
           };
@@ -217,6 +218,7 @@ export function fumaHistory(
         const rows = await db.findMany("usageHold", {
           select: [
             "status",
+            "closeReason",
             "reservedCredits",
             "settledCredits",
             ...tokenFields,

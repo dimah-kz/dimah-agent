@@ -3,13 +3,9 @@ export {
   USAGE_SCHEMA_VERSION,
   type AgentUsageClient,
 } from "./fuma-db";
+export type { UsageApi } from "./plugin/api";
 export { migrate } from "./migrate";
-export {
-  usage,
-  type UsageApi,
-  type UsageOptions,
-  type UsagePlugin,
-} from "./plugin/usage";
+export { usage, type UsageOptions, type UsagePlugin } from "./plugin/usage";
 export type {
   BudgetQuote,
   BudgetSnapshot,

@@ -156,6 +156,10 @@ Omit either filter to widen the report. Both methods read
 [retained history](https://agent.dimah.dev/docs/usage/history#summarize-a-budget).
 Use `budget` for the balance, which includes charges from pruned attempts.
 
+Check `overHoldCount` and `overHoldCredits` to see how often charges
+exceed reservations and by how much. The [same report](https://agent.dimah.dev/docs/usage/history#check-your-hold-size)
+includes `expiredLiableCount` and `expiredLiableCredits` for holds kept at expiry.
+
 To compare all members in one pass, [break down the budget](https://agent.dimah.dev/docs/usage/history#break-down-a-shared-budget)
 by subject. Each group has a `key` and the same fields as `total`.
 

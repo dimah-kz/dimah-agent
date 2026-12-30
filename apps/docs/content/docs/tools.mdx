@@ -139,6 +139,52 @@ the original list on every step and clears a forced `toolChoice` for an
 unavailable tool. A step number alone doesn't prove a lookup succeeded.
 Check any required preconditions inside the refund tool.
 
+## Limit tool executions
+
+```ts
+const policy: AgentDefinition["policy"] = async ({ subject }) => {
+  if (!(await canRefund(subject.id))) {
+    return { tools: ["lookupOrder"], maxToolCalls: 5 };
+  }
+  return {
+    tools: ["lookupOrder", "issueRefund"],
+    maxToolCalls: 5,
+    toolLimits: { issueRefund: 1 },
+  };
+};
+```
+
+This rep can run up to five tools in a turn, including at most one refund.
+Each execution consumes one slot in every applicable limit before the
+tool starts. Even if two refunds arrive in the same step, only one can
+run. Continue to check ownership and make each refund idempotent in your app.
+
+| Policy field   | Scope                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `maxToolCalls` | All allowed tools together, across all steps in this attempt.                          |
+| `toolLimits`   | One count per exact name in `tools`. An omitted name has only the overall cap, if set. |
+
+Both options are optional. Use positive safe integers. Leave a tool out
+of `tools` to deny all calls. Limits apply to tools executed on the server,
+including MCP tools. A limit covering a provider tool or a tool without
+`execute` fails with `CONFIGURATION_ERROR` before generation.
+
+- A failed execution uses a slot. A streaming tool uses one slot for its
+  entire output. Asking for approval uses none.
+- A [verified continuation](/docs/chat-history#continue-a-tool-call) starts
+  a fresh attempt. Approved executions count in that attempt, even before
+  the first model call. Regenerations and new jobs also get fresh counts.
+- After the last slot is used, the server removes that tool from later
+  steps. The model may still summarize the result. Neither `prepareStep`
+  nor a forced tool choice can restore an exhausted tool.
+- An excess call within a step produces an SDK tool error without running
+  the tool. Other calls with capacity can finish. The server stops at the
+  next SDK condition check and settles reported usage. Inspect the
+  [stop reasons](/docs/turn#find-out-why-the-agent-stopped) on the server.
+
+Use `toolCallConcurrency` to limit how many calls run at the same time.
+Use the [rate limit plugin](/docs/rate-limit) to count requests across turns.
+
 ## Stop after a tool call
 
 ```ts

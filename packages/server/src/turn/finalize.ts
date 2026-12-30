@@ -6,9 +6,11 @@ import type {
   TurnContext,
 } from "../plugin/types";
 import type { Attempt } from "./attempt";
-import type { AgentConnection } from "./begin";
+import type { AgentConnection } from "./types";
 import { finishHooks } from "./hooks";
 import { closeConnection } from "./setup";
+
+export type Finish = ReturnType<typeof finalizer>["finish"];
 
 export function finalizer<S extends AgentSubject, C>(
   attempt: Attempt<S>,

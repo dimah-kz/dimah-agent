@@ -259,6 +259,13 @@ Build in this order. Do not start a later row while the row above does not work.
 - Aggregate retained history in the database with bound filters, preserving nulls, safe integers, UTC groups and exact membership. Keep the memory implementation as a reference. No new schema or endpoint.
 - Demonstrate job recovery, narrower tool access, shared rate limits and credit changes in the local Next.js app.
 
+### Turn outcomes, tool calls and usage accuracy
+
+- Keep SDK usage independent of app callbacks and give each settlement hook its own totals and step metrics. Preserve partial reports, provider details and the SDK step getters.
+- Report the SDK finish reason, loop outcome, completed step count and all matching stop conditions on jobs, saved results and server-side chat completion. Keep the SDK in charge of evaluating conditions once. Keep the UI stream unchanged.
+- Apply optional total and per-name execution caps from policy to one attempt. Count local executions, including approved calls and MCP, before dispatch. A failed call consumes its slot. Exhausted tools leave the next step's allow-list. A parallel excess call becomes a tool error and ends the loop at the next SDK stop check. Reject limits on tools the server cannot execute.
+- Report settlement excess above individual holds and credits kept after liable expiry in summaries and groups, using existing retained attempts and the existing schema.
+
 ## Open
 
 No pending design decisions.

@@ -7,6 +7,8 @@ import {
   createAgentEndpoint,
   dimahAgent,
   isAgentError,
+  type StopReason,
+  type TurnDetails,
 } from "@dimah-agent/server";
 import {
   usage,
@@ -36,7 +38,7 @@ const harness = createTestAgent({
       assert.equal(subject.plan, "pro");
       assert.equal(trigger, "submit-message");
       assert.equal(operationId, "u");
-      return { tools: [] };
+      return { tools: [], maxToolCalls: 2 };
     },
   },
   plugins: [
@@ -159,6 +161,12 @@ const result = await agents.api.generate({
   idempotencyKey: "job",
 });
 assert.equal(result.text, "ok");
+const details: TurnDetails = result;
+const reasons: readonly StopReason[] = details.stopReasons;
+assert.deepEqual(reasons, []);
+assert.equal(details.stepCount, 1);
+assert.equal(details.stoppedBy, "model");
+assert.equal(result.finishReason, "stop");
 // @ts-expect-error Plain text calls do not promise a parsed result.
 assert.equal(result.output, undefined);
 const balance = await agents.usage.budget({ id: subject.orgId });
@@ -192,6 +200,9 @@ const structured = await agents.api.generate({
   idempotencyKey: "choice-output",
   onResult(event) {
     const saved: "ok" | "retry" = event.output;
+    assert.equal(event.stepCount, 1);
+    assert.equal(event.finishReason, "stop");
+    assert.deepEqual(event.stopReasons, []);
     assert.equal(saved, "ok");
   },
   output: Output.choice({ options: ["ok", "retry"] }),
@@ -213,6 +224,10 @@ const members: BreakdownInput = {
 };
 const report: UsageBreakdown = await agents.usage.breakdown(members);
 assert.equal(report.total.settledCredits, 4);
+assert.equal(report.total.overHoldCredits, 0);
+assert.equal(report.total.overHoldCount, 0);
+assert.equal(report.total.expiredLiableCredits, 0);
+assert.equal(report.total.expiredLiableCount, 0);
 assert.deepEqual(
   report.groups.map(({ key, settledCredits }) => [key, settledCredits]),
   [

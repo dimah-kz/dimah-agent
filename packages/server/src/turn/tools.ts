@@ -21,17 +21,19 @@ export function wrapPrepareStep(
   allow: readonly string[],
   prepareStep: PrepareStepFunction<ToolSet> | undefined,
   maxOutputTokens?: number,
+  available?: (name: string) => boolean,
 ): PrepareStepFunction<ToolSet> {
   const allowed = new Set(allow);
   return async (options) => {
     const next = (prepareStep ? await prepareStep(options) : {}) ?? {};
-    const activeTools = (next.activeTools ?? allow).filter((name) =>
-      allowed.has(name),
+    const activeTools = (next.activeTools ?? allow).filter(
+      (name) => allowed.has(name) && (!available || available(name)),
     );
     const step = { ...next, activeTools };
     if (
-      typeof step.toolChoice === "object" &&
-      !activeTools.includes(step.toolChoice.toolName)
+      (typeof step.toolChoice === "object" &&
+        !activeTools.includes(step.toolChoice.toolName)) ||
+      (activeTools.length === 0 && step.toolChoice === "required")
     ) {
       step.toolChoice = "none";
     }

@@ -5,7 +5,7 @@ import {
   type Endpoint,
 } from "better-call";
 import { reportError, type ErrorHandler } from "../turn/attempt";
-import type { AgentDefinition } from "../turn/begin";
+import type { AgentDefinition } from "../turn/types";
 import { agentError, errorResponse, isAgentError } from "../error";
 import type { AgentPlugin, AgentSubject } from "../plugin/types";
 import { assertJsonContentType, readCappedBody } from "./body";

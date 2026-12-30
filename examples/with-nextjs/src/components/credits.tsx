@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { BudgetSnapshot } from "@dimah-agent/usage";
+import { getActivity } from "@/app/activity";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -21,12 +22,16 @@ export function Credits({
   userId,
   status,
   revision,
+  replyId,
 }: {
   userId: string;
   status: string;
   revision: number;
+  replyId?: string;
 }) {
   const [budget, setBudget] = useState<BudgetSnapshot | null>(null);
+  const [activity, setActivity] =
+    useState<Awaited<ReturnType<typeof getActivity>>>(null);
   const reserved = (budget?.openHolds ?? 0) * TURN_HOLD;
   useEffect(() => {
     const controller = new AbortController();
@@ -49,6 +54,22 @@ export function Credits({
     return () => controller.abort();
   }, [userId, status, revision]);
 
+  useEffect(() => {
+    if (status === "submitted" || status === "streaming") return;
+    let current = true;
+    void getActivity(replyId).then(
+      (result) => {
+        if (current) setActivity(result);
+      },
+      () => {
+        if (current) setActivity(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [userId, replyId, status, revision]);
+
   return (
     <Card>
       <CardHeader>
@@ -68,7 +89,24 @@ export function Credits({
           <dd>{budget ? reserved : "—"}</dd>
           <dt>Settled</dt>
           <dd>{budget ? budget.used - reserved : "—"}</dd>
+          <dt>Above reservation</dt>
+          <dd>
+            {activity
+              ? `${activity.overHoldCredits} in ${activity.overHoldCount} turns`
+              : "—"}
+          </dd>
+          <dt>Kept at expiry</dt>
+          <dd>
+            {activity
+              ? `${activity.expiredLiableCredits} in ${activity.expiredLiableCount} turns`
+              : "—"}
+          </dd>
         </dl>
+        {activity?.details && status === "ready" ? (
+          <p className="mt-3 border-t pt-3 text-sm">
+            Last chat · {activity.details}
+          </p>
+        ) : null}
       </CardContent>
       <CardFooter className="flex-col items-start gap-1 border-t">
         <Badge variant="outline">

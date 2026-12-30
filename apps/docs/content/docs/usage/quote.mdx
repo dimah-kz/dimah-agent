@@ -167,6 +167,11 @@ hold, the agent stops before step three and settles 215 credits.
 The current step can finish its tools and exceed the hold. A stopped
 turn can end on a tool result without a final text answer.
 
+Look for `{ type: "plugin", pluginId: "usage" }` in the
+[stop reasons](/docs/turn#find-out-why-the-agent-stopped) to see when this
+condition matched. Review [excess charges](/docs/usage/history#check-your-hold-size)
+to decide whether the reservation covers most turns.
+
 `spentCredits` estimates the full cost so far. `heldCredits` is the
 original reservation on each budget. The callback also receives the
 same pricing context, `pricingVersion`, cumulative `usage`, ordered

@@ -82,6 +82,10 @@ function decode(row: Record<string, unknown>): ReportRow {
     status,
     count: asNumber(row.attempts),
     unreported: asNumber(row.missing),
+    overHoldCount: asNumber(row.overruns),
+    overHoldCredits: asNumber(row.excess),
+    expiredLiableCount: asNumber(row.expirations),
+    expiredLiableCredits: asNumber(row.kept),
     reservedCredits: asNumber(row.reserved),
     settledCredits: nullable(row.charged),
     inputTokens: nullable(row.inputs),
@@ -133,10 +137,18 @@ export function withReports(
     }
     // Group by state to share one snapshot across totals and groups. Return sums
     // as text so even PostgreSQL numeric results reach the safe-integer check.
+    // Compare each charge with its own hold before grouping. Smaller charges
+    // must never cancel out excess spending on another attempt.
+    const over = "h.settled_credits > h.reserved_credits";
+    const expired = "h.status = 'settled' AND h.close_reason = 'expired'";
     const fields = {
       status: "h.status",
       dimension: groupKey(by, sqlite, created),
       attempts: "COUNT(*)",
+      overruns: `COUNT(CASE WHEN ${over} THEN 1 END)`,
+      excess: `CAST(SUM(CASE WHEN ${over} THEN h.settled_credits - h.reserved_credits ELSE 0 END) AS TEXT)`,
+      expirations: `COUNT(CASE WHEN ${expired} THEN 1 END)`,
+      kept: `CAST(SUM(CASE WHEN ${expired} THEN h.settled_credits ELSE 0 END) AS TEXT)`,
       missing:
         "COUNT(CASE WHEN h.input_tokens IS NULL AND h.output_tokens IS NULL THEN 1 END)",
       invalid: `COUNT(CASE WHEN h.reserved_credits < 0 OR h.reserved_credits > ${Number.MAX_SAFE_INTEGER}

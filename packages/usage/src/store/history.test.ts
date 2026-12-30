@@ -125,6 +125,10 @@ async function checkHistory(ledger: UsageStore, reopen: () => Promise<void>) {
     reservedCredits: 10,
     settledCredits: 5,
     unreported: 0,
+    overHoldCount: 0,
+    overHoldCredits: 0,
+    expiredLiableCount: 0,
+    expiredLiableCredits: 0,
     inputTokens: 10,
     outputTokens: 3,
     cacheReadTokens: 0,
@@ -395,6 +399,90 @@ describe.each([...testDatabases, { name: "memory", create: undefined }])(
     it("preserves active holds and settled retries across setup and pruning", async () => {
       expect.hasAssertions();
       await withLedger(checkHistory);
+    });
+
+    it("measures per-attempt excess and only counts expiry that kept a charge", async () => {
+      await withLedger(async (ledger) => {
+        const now = new Date();
+        const scope = { budgetId: "team" };
+        const turn = (id: string, agent = "support") => ({
+          holdId: id,
+          agent,
+          subjectId: "arya",
+          userMessageId: id,
+          operationId: id,
+          trigger: "generate" as const,
+          quote: {
+            hold: 10,
+            budgets: [
+              { id: "team", limit: 200 },
+              { id: "user", limit: 200 },
+            ],
+          },
+          now,
+          pendingTtlMs: 60_000,
+        });
+        for (const credits of [17, 3, 10]) {
+          const input = turn(String(credits));
+          await ledger.admit(input);
+          await ledger.markLiable(input, 60_000);
+          await ledger.settle({ ...input, credits, inputTokens: 1 });
+        }
+        const liable = turn("liable", "writer");
+        await ledger.admit(liable);
+        await ledger.markLiable(liable, 60_000);
+        await ledger.admit(turn("pending", "writer"));
+        const cutoff = new Date(+now + 120_000);
+        expect(await ledger.releaseExpired(cutoff)).toEqual({
+          kept: 1,
+          released: 1,
+        });
+        const total = await ledger.summary(scope);
+        expect(total).toMatchObject({
+          settledCredits: 40,
+          unreported: 1,
+          overHoldCount: 1,
+          overHoldCredits: 7,
+          expiredLiableCount: 1,
+          expiredLiableCredits: 10,
+        });
+        const report = await ledger.breakdown({ ...scope, by: "agent" });
+        expect(report.total).toEqual(total);
+        expect(report.groups).toMatchObject([
+          {
+            key: "support",
+            overHoldCount: 1,
+            overHoldCredits: 7,
+            expiredLiableCount: 0,
+            expiredLiableCredits: 0,
+          },
+          {
+            key: "writer",
+            overHoldCount: 0,
+            overHoldCredits: 0,
+            expiredLiableCount: 1,
+            expiredLiableCredits: 10,
+          },
+        ]);
+        expect(
+          await ledger.summary({ ...scope, agent: "writer" }),
+        ).toMatchObject({
+          overHoldCount: 0,
+          expiredLiableCredits: 10,
+        });
+        expect(await ledger.summary({ budgetId: "user" })).toEqual({
+          ...total,
+          budgetId: "user",
+        });
+        await ledger.pruneHistory({ before: new Date(+cutoff + 1) });
+        expect(await ledger.summary(scope)).toMatchObject({
+          overHoldCount: 0,
+          overHoldCredits: 0,
+          expiredLiableCount: 0,
+          expiredLiableCredits: 0,
+        });
+        expect(await ledger.budget("team")).toMatchObject({ used: 40 });
+      });
     });
 
     it("groups configured models and UTC periods and bounds cleanup across both states", async () => {

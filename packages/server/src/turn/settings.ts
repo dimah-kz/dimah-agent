@@ -2,6 +2,7 @@ import {
   isStepCount,
   type PrepareStepFunction,
   type StepResult,
+  type StoppedBy,
   type StopCondition,
   type ToolSet,
 } from "ai";
@@ -12,7 +13,8 @@ import type {
   TurnContext,
 } from "../plugin/types";
 import type { Attempt } from "./attempt";
-import type { AgentDefinition } from "./begin";
+import type { AgentDefinition, StopReason, TurnDetails } from "./types";
+import type { limitTools } from "./tool-limits";
 import { aggregateUsage } from "./usage";
 import { wrapPrepareStep } from "./tools";
 
@@ -25,14 +27,26 @@ function stepUsage({
     stepNumber,
     modelId: model.modelId,
     provider: model.provider,
-    usage,
+    usage: structuredClone(usage),
   };
+}
+
+// SDK steps have getters such as toolCalls. Keep them and the original tool
+// outputs, which may be non-cloneable, while isolating the mutable metrics.
+function appSteps(steps: StepResult<ToolSet>[]): StepResult<ToolSet>[] {
+  return steps.map((step) =>
+    Object.assign(
+      Object.create(Object.getPrototypeOf(step)) as StepResult<ToolSet>,
+      step,
+      { usage: structuredClone(step.usage), model: { ...step.model } },
+    ),
+  );
 }
 
 interface SdkOptions<S extends AgentSubject, C> {
   agent: AgentDefinition<S, C>;
   attempt: Attempt<S>;
-  tools: ToolSet;
+  access: ReturnType<typeof limitTools>;
   completed: StepUsage[];
   markStarted: () => void;
   plugins: readonly AgentPlugin<S, C>[];
@@ -42,57 +56,73 @@ interface SdkOptions<S extends AgentSubject, C> {
 export function sdkSettings<S extends AgentSubject, C>({
   agent,
   attempt,
-  tools,
+  access,
   completed,
   markStarted,
   plugins,
   ctx,
 }: SdkOptions<S, C>) {
+  const { tools, available, blocked } = access;
   const allow = Object.keys(tools);
+  const prepare = agent.prepareStep;
   const prepareStep = wrapPrepareStep(
     allow,
-    agent.prepareStep,
+    prepare &&
+      ((options) => prepare({ ...options, steps: appSteps(options.steps) })),
     agent.maxOutputTokens,
+    available,
   );
-  const stopWhen: StopCondition<ToolSet>[] = [isStepCount(agent.maxSteps ?? 8)];
+
+  const maxSteps = agent.maxSteps ?? 8;
+  const stopWhen: StopCondition<ToolSet>[] = [isStepCount(maxSteps)];
+  const matched: (StopReason | undefined)[] = [];
+  if (blocked) stopWhen.push(blocked);
+
+  function observe(reason: StopReason, check: StopCondition<ToolSet>) {
+    // The SDK evaluates predicates concurrently. Preserve registration order
+    // and never invoke them again to explain a completed turn.
+    const index = matched.length;
+    matched.push(undefined);
+    stopWhen.push(async (options) => {
+      try {
+        const stop = await check(options);
+        if (typeof stop !== "boolean")
+          throw new TypeError("Expected a boolean stop decision.");
+        if (stop) matched[index] = reason;
+        return stop;
+      } catch (error) {
+        attempt.phase = "stopWhen";
+        attempt.pluginId =
+          reason.type === "plugin" ? reason.pluginId : undefined;
+        throw error;
+      }
+    });
+  }
+
   const conditions =
     typeof agent.stopWhen === "function"
       ? [agent.stopWhen]
       : (agent.stopWhen ?? []);
-  for (const condition of conditions) {
-    stopWhen.push(async (options) => {
-      try {
-        return await condition(options);
-      } catch (error) {
-        attempt.phase = "stopWhen";
-        throw error;
-      }
-    });
-  }
+  conditions.forEach((condition, index) => {
+    observe({ type: "agent", index }, ({ steps }) =>
+      condition({ steps: appSteps(steps) }),
+    );
+  });
   for (const { hooks, id } of plugins) {
     const check = hooks?.stopWhen;
     if (check === undefined) continue;
-    stopWhen.push(async ({ steps }) => {
-      try {
-        // A preview must not change the provider metrics used for settlement.
-        const snapshot = structuredClone(steps.map(stepUsage));
-        const stop = await check({
-          ...ctx,
-          steps: snapshot,
-          usage: aggregateUsage(snapshot),
-          abortSignal: attempt.signal,
-        });
-        if (typeof stop !== "boolean")
-          throw new TypeError("Expected a boolean stop decision.");
-        return stop;
-      } catch (error) {
-        attempt.phase = "stopWhen";
-        attempt.pluginId = id;
-        throw error;
-      }
+    observe({ type: "plugin", pluginId: id }, () => {
+      const snapshot = structuredClone(completed);
+      return check({
+        ...ctx,
+        steps: snapshot,
+        usage: aggregateUsage(snapshot),
+        abortSignal: attempt.signal,
+      });
     });
   }
-  const prepare: PrepareStepFunction<ToolSet> = async (options) => {
+
+  const guardedPrepare: PrepareStepFunction<ToolSet> = async (options) => {
     try {
       return await prepareStep(options);
     } catch (error) {
@@ -101,20 +131,34 @@ export function sdkSettings<S extends AgentSubject, C>({
     }
   };
   return {
-    model: agent.model,
-    instructions: agent.instructions,
-    tools,
-    activeTools: allow,
-    onLanguageModelCallStart: markStarted,
-    onToolExecutionStart: markStarted,
-    prepareStep: prepare,
-    stopWhen,
-    maxRetries: agent.maxRetries,
-    toolCallConcurrency: agent.toolCallConcurrency,
-    maxOutputTokens: agent.maxOutputTokens,
-    abortSignal: attempt.signal,
-    onStepEnd: (step: StepResult<ToolSet>) => {
-      completed.push(stepUsage(step));
+    details(stoppedBy?: StoppedBy): TurnDetails {
+      const stepCount = completed.length;
+      const stopReasons: StopReason[] = [];
+      if (stoppedBy === "stop-condition") {
+        if (stepCount === maxSteps) stopReasons.push({ type: "maxSteps" });
+        stopReasons.push(
+          ...(access.reasons?.() ?? []),
+          ...matched.filter((reason) => reason !== undefined),
+        );
+      }
+      return { stepCount, stoppedBy, stopReasons };
+    },
+    settings: {
+      model: agent.model,
+      instructions: agent.instructions,
+      tools,
+      activeTools: allow,
+      onLanguageModelCallStart: markStarted,
+      onToolExecutionStart: markStarted,
+      prepareStep: guardedPrepare,
+      stopWhen,
+      maxRetries: agent.maxRetries,
+      toolCallConcurrency: agent.toolCallConcurrency,
+      maxOutputTokens: agent.maxOutputTokens,
+      abortSignal: attempt.signal,
+      onStepEnd: (step: StepResult<ToolSet>) => {
+        completed.push(stepUsage(step));
+      },
     },
   };
 }

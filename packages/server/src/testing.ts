@@ -2,7 +2,7 @@ import { convertArrayToReadableStream, MockLanguageModelV4 } from "ai/test";
 import type { UIMessage } from "ai";
 import { dimahAgent, type DimahAgentOptions } from "./dimah-agent";
 import type { AgentPlugin, AgentSubject } from "./plugin/types";
-import type { AgentDefinition } from "./turn/begin";
+import type { AgentDefinition } from "./turn/types";
 
 function replyModel(text: string) {
   const finish = {

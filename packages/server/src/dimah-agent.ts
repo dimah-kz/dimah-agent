@@ -9,7 +9,7 @@ import { applyPlugins } from "./plugin/apply-plugins";
 import type { AgentPlugin, AgentSubject, PluginApis } from "./plugin/types";
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from "./http/body";
 import type { ErrorHandler } from "./turn/attempt";
-import type { AgentDefinition } from "./turn/begin";
+import type { AgentDefinition } from "./turn/types";
 
 export interface DimahAgentOptions<
   Subject extends AgentSubject,

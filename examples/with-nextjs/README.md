@@ -23,6 +23,17 @@ Restarting the server resets all example data.
 3. Select **Retry same job**. The worker finds the settled operation and reads the original handoff by attempt ID. The total stays at 24.
 4. In a fresh 20-second window, select **Send two overlapping turns**. One reservation succeeds and the other returns `QUOTA_EXCEEDED`. Repeat in the same window to hit the three-request limit and see the retry delay.
 
+To test the tool limit, start a fresh chat and select **Run two searches at once**.
+The local model requests two searches in one step. The policy allows one
+`search_code` execution. The second call gets a tool error and the turn
+ends after one paid step. **Last chat** shows the reason from `chat.onEnd`.
+A turn without text has no handoff to summarize.
+
+For ordinary replies the sidebar shows how many steps ran. The handoff
+stores the same details from `onResult` so retries display the original
+outcome. **Above reservation** and **Kept at expiry** use the signed-in
+user's monthly `usage.summary` and are normally zero with the local model.
+
 The app stores replies and handoffs in its own in-memory SQLite tables alongside the Kysely rate counter. The limiter runs before usage, so attempts denied by the ledger count toward the request limit. Reading a saved job skips admission.
 
 `GET /api/agent/usage/budget?id=month:<userId>:<YYYY-MM>` uses the signed-in user's ID and the UTC month. The example uses a fixed hold so it can display reserved credits from the open count. Live model costs vary.

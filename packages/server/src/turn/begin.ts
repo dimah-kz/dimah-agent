@@ -1,14 +1,7 @@
 import {
   generateText,
   streamText,
-  type InferGenerateOutput,
-  type LanguageModel,
-  type LanguageModelUsage,
-  type ModelMessage,
   type OutputInterface,
-  type PrepareStepFunction,
-  type StopCondition,
-  type ToolSet,
   type UIMessage,
 } from "ai";
 import type {
@@ -16,119 +9,23 @@ import type {
   AgentSubject,
   StepUsage,
   TurnContext,
-  TurnTrigger,
 } from "../plugin/types";
-import type { Attempt } from "./attempt";
+import type {
+  BeginInput,
+  GenerateInput,
+  GenerateOutcome,
+  StreamInput,
+} from "./types";
 import { agentError } from "../error";
-import { chatPrompt, prepareChat, type PrepareMessages } from "./messages";
-import { chatResponse, type AgentChatOptions } from "./chat";
+import { chatPrompt, prepareChat } from "./messages";
+import { chatResponse } from "./chat";
+import { saveJobResult } from "./generate";
+import { streamLifecycle } from "./stream";
 import { finalizer } from "./finalize";
 import { usageFromSteps } from "./usage";
 import { sdkSettings } from "./settings";
 import { setupDeadline, lookup, connectTools } from "./setup";
 import { admit, commitAdmission } from "./hooks";
-
-export type SetupContext<S extends AgentSubject, C> = Pick<
-  TurnContext<S, C>,
-  "subject" | "context" | "agent" | "trigger"
-> & { readonly abortSignal: AbortSignal };
-
-/** Operation identity is final only after trusted history has been prepared. */
-export type ToolContext<
-  S extends AgentSubject = AgentSubject,
-  C = undefined,
-> = SetupContext<S, C> &
-  Pick<
-    TurnContext<S, C>,
-    "source" | "attemptId" | "userMessageId" | "operationId"
-  >;
-
-export interface AgentDefinition<
-  Subject extends AgentSubject = AgentSubject,
-  Context = undefined,
-> {
-  model: LanguageModel;
-  instructions?: string;
-  /** Tool-loop ceiling. Defaults to 8. The AI SDK default stops after one step. */
-  maxSteps?: number;
-  /** Additional SDK stop conditions. The step ceiling always applies. */
-  stopWhen?: StopCondition<ToolSet> | readonly StopCondition<ToolSet>[];
-  /** Provider retries per model call. The SDK defaults to two. */
-  maxRetries?: number;
-  /** Maximum concurrent tool executions within an SDK step. */
-  toolCallConcurrency?: number;
-  /** Controls the UI stream and optional server-side message persistence. */
-  chat?: AgentChatOptions<Subject, Context>;
-  /** Per model step, across both entry points. */
-  maxOutputTokens?: number;
-  /** Cooperative deadline across the model call and its tool loop. */
-  timeoutMs?: number;
-  /** Separate deadline for authorization, admission and tool setup. */
-  setupTimeoutMs?: number;
-  /** Check access before preparing history, reserving credits or opening tools. */
-  authorize?: (
-    ctx: SetupContext<Subject, Context> & { request?: Request },
-  ) => boolean | Promise<boolean>;
-  /** Chat only. Return trusted history ending in the same user turn. */
-  prepareMessages?: PrepareMessages<Subject, Context>;
-  connect?: (
-    ctx: ToolContext<Subject, Context> & { request?: Request },
-  ) => Promise<AgentConnection> | AgentConnection;
-  policy?: (
-    ctx: ToolContext<Subject, Context>,
-  ) => Promise<AgentPolicy> | AgentPolicy;
-  prepareStep?: PrepareStepFunction<ToolSet>;
-}
-
-export interface AgentConnection {
-  tools: ToolSet;
-  close?: () => Promise<void> | void;
-}
-
-export interface AgentPolicy {
-  tools: readonly string[];
-}
-
-interface BeginInput<Subject extends AgentSubject, Context> {
-  attempt: Attempt<Subject>;
-  subject: Subject;
-  agentName: string;
-  context: Context;
-  operationId: string;
-  agent: AgentDefinition<Subject, Context>;
-  plugins: readonly AgentPlugin<Subject, Context>[];
-  userMessageId: string;
-}
-
-interface StreamInput {
-  mode: "stream";
-  request: Request;
-  messages: UIMessage[];
-  trigger: Exclude<TurnTrigger, "generate">;
-}
-
-interface GenerateInput<
-  Spec extends OutputInterface | undefined = OutputInterface | undefined,
-> {
-  mode: "generate";
-  request?: never;
-  prompt: string | ModelMessage[];
-  output?: Spec;
-  onResult?(
-    result: Omit<GenerateOutcome<Spec>, "usage">,
-  ): void | PromiseLike<void>;
-  trigger: "generate";
-}
-
-export type GenerateOutcome<
-  Spec extends OutputInterface | undefined = undefined,
-> = {
-  attemptId: string;
-  text: string;
-  usage: LanguageModelUsage;
-} & (Spec extends OutputInterface
-  ? { output: InferGenerateOutput<Spec> }
-  : unknown);
 
 export function begin<Subject extends AgentSubject, Context>(
   input: BeginInput<Subject, Context> & StreamInput,
@@ -216,7 +113,8 @@ export async function begin<Subject extends AgentSubject, Context>(
     }
 
     await admit(input.plugins, admitted, attempt, ctx);
-    const tools = await connectTools(agent, attempt, ctx, connected);
+    const access = await connectTools(agent, attempt, ctx, connected);
+    const { tools } = access;
 
     attempt.phase = "prepareMessages";
     const prompt =
@@ -239,67 +137,38 @@ export async function begin<Subject extends AgentSubject, Context>(
     }
     // The SDK may fail during preparation before invoking any provider.
     // Approved tool executions may start even earlier than the first model call.
-    const settings = {
-      ...prompt,
-      ...sdkSettings({
-        agent,
-        attempt,
-        tools,
-        completed,
-        markStarted,
-        plugins: admitted,
-        ctx,
-      }),
-      allowSystemInMessages: input.mode === "stream" && !!agent.prepareMessages,
-    };
+    const { settings, details } = sdkSettings({
+      agent,
+      attempt,
+      access,
+      completed,
+      markStarted,
+      plugins: admitted,
+      ctx,
+    });
     attempt.phase = "provider";
     if (input.mode === "generate") {
-      const result = await generateText({ ...settings, output: input.output });
-      // Keep mutable billing data out of the app persistence callback.
-      let saved = false;
-      try {
-        const response = {
-          attemptId: attempt.id,
-          text: result.text,
-          ...(input.output && { output: result.output }),
-        };
-        if (input.onResult) {
-          attempt.phase = "onResult";
-          await input.onResult({ ...response });
-          attempt.phase = "provider";
-        }
-        saved = true;
-        return { ...response, usage: result.usage };
-      } finally {
-        // Invalid output and failed persistence still incur provider usage.
-        await finish(result.usage, saved);
-      }
+      const result = await generateText({
+        ...settings,
+        ...prompt,
+        output: input.output,
+        allowSystemInMessages: false,
+      });
+      return await saveJobResult(
+        input,
+        result,
+        details(result.stoppedBy),
+        finish,
+      );
     }
 
-    let reported = false;
-    const reportStreamFailure = (error: unknown) => {
-      if (!reported) attempt.report(error, attempt.phase, attempt.pluginId);
-      reported = true;
-    };
+    const stream = streamLifecycle(attempt, completed, finish, details);
     const result = streamText({
       ...settings,
-      onEnd: (event) => {
-        // A failing loop callback can leave the previous step's finish
-        // reason and empty totals. Keep the work already reported.
-        if (event.finishReason === "error" || attempt.phase !== "provider") {
-          return finish(usageFromSteps(completed));
-        }
-        return finish(event.usage);
-      },
-      onAbort: (event) => {
-        reportStreamFailure(event.reason);
-        return finish(usageFromSteps(completed));
-      },
-      // An error part can precede a final usage event.
-      onError: ({ error }) => reportStreamFailure(error),
-      onStepError: ({ error }) => reportStreamFailure(error),
+      ...prompt,
+      ...stream.callbacks,
+      allowSystemInMessages: !!agent.prepareMessages,
     });
-
     return chatResponse({
       result,
       tools,
@@ -307,8 +176,7 @@ export async function begin<Subject extends AgentSubject, Context>(
       ctx,
       messages: messages ?? input.messages,
       attempt,
-      reportStreamFailure,
-      onDrained: () => finish(usageFromSteps(completed)),
+      ...stream.ui,
     });
   } catch (error) {
     await finish(usageFromSteps(completed));

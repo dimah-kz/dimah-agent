@@ -109,6 +109,10 @@ The optional [usage plugin](https://agent.dimah.dev/docs/usage/holds)
 checks for duplicate operations. For a summary with a typed priority,
 pass an [output schema](https://agent.dimah.dev/docs/generate#structured-output).
 
+A job can end with a tool result and no text. Check `finishReason`,
+`stoppedBy`, `stepCount` and [`stopReasons`](https://agent.dimah.dev/docs/turn#find-out-why-the-agent-stopped)
+on the result, in `onResult` or in `chat.onEnd`.
+
 ## Control what the agent can do
 
 An agent starts with no tools. Load tools in `connect` and return the
@@ -116,6 +120,10 @@ names each caller may use in `policy`. For example, a customer can look
 up an order and a support rep can also issue a refund. The server
 enforces that choice on every model step. Use `source` and `trigger` in
 both callbacks to [limit jobs or regenerations](https://agent.dimah.dev/docs/tools#use-different-tools-for-chat-and-jobs).
+
+Use `maxToolCalls` in `policy` to limit total server executions per turn
+and `toolLimits: { issueRefund: 1 }` to [cap a particular tool](https://agent.dimah.dev/docs/tools#limit-tool-executions).
+The server checks each call before dispatch, including parallel calls.
 
 Test the same callbacks on both paths with
 [`createTestAgent`](https://agent.dimah.dev/docs/testing) from

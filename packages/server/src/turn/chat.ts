@@ -10,6 +10,7 @@ import {
   type UIMessageStreamOptions,
 } from "ai";
 import type { AgentSubject, TurnContext } from "../plugin/types";
+import type { TurnDetails } from "./types";
 import type { Attempt } from "./attempt";
 
 type StreamEnd = Parameters<UIMessageStreamOnEndCallback<UIMessage>>[0];
@@ -18,6 +19,7 @@ export type ChatEndEvent<
   Subject extends AgentSubject = AgentSubject,
   Context = undefined,
 > = Omit<StreamEnd, "messages"> &
+  TurnDetails &
   Pick<
     TurnContext<Subject, Context>,
     | "agent"
@@ -43,6 +45,7 @@ export function chatResponse<Subject extends AgentSubject, Context>({
   messages,
   ctx,
   attempt,
+  details,
   reportStreamFailure,
   onDrained,
 }: {
@@ -52,6 +55,7 @@ export function chatResponse<Subject extends AgentSubject, Context>({
   messages: UIMessage[];
   ctx: TurnContext<Subject, Context>;
   attempt: Attempt<Subject>;
+  details: () => TurnDetails;
   reportStreamFailure: (error: unknown) => void;
   onDrained: () => Promise<void>;
 }): Response {
@@ -80,6 +84,7 @@ export function chatResponse<Subject extends AgentSubject, Context>({
           try {
             await onEnd({
               ...event,
+              ...details(),
               agent,
               subject,
               context,

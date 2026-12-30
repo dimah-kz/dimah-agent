@@ -54,6 +54,19 @@ describe("wrapPrepareStep", () => {
     });
   });
 
+  it("clears a required choice when every tool is exhausted", async () => {
+    const prepare = wrapPrepareStep(
+      ["search"],
+      () => ({ toolChoice: "required" }),
+      undefined,
+      () => false,
+    );
+    expect(await prepare({} as never)).toEqual({
+      activeTools: [],
+      toolChoice: "none",
+    });
+  });
+
   it("removes a tool prepareStep tried to turn back on", async () => {
     const prepareStep = wrapPrepareStep(["search_code"], () => ({
       activeTools: ["search_code", "create_issue"],

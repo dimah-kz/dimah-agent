@@ -19,7 +19,7 @@ import {
   TURN_HOLD,
   WINDOW_SECONDS,
 } from "./session";
-import { appDb, saveReply } from "./replies";
+import { appDb, saveReply, turnLabel } from "./replies";
 
 const globalForAgents = globalThis as typeof globalThis & {
   agents?: ReturnType<typeof createAgents>;
@@ -41,9 +41,13 @@ async function createAgents() {
         instructions:
           "You are the support agent. Use search_code when available. Keep replies brief. You cannot open issues.",
         chat: {
-          onEnd({ subject, responseMessage, outcome }) {
-            if (outcome.status === "completed")
-              return saveReply(subject.id, responseMessage);
+          onEnd(event) {
+            if (event.outcome.status === "completed")
+              return saveReply(
+                event.subject.id,
+                event.responseMessage,
+                turnLabel(event),
+              );
           },
         },
         async connect({ subject, abortSignal, source }) {
@@ -64,9 +68,10 @@ async function createAgents() {
             throw error;
           }
         },
-        policy: ({ source }) => ({
-          tools: source === "chat" ? ["search_code"] : [],
-        }),
+        policy: ({ source }) =>
+          source === "chat"
+            ? { tools: ["search_code"], toolLimits: { search_code: 1 } }
+            : { tools: [] },
       },
     },
     plugins: [

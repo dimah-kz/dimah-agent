@@ -19,7 +19,8 @@ export async function finishHooks<Subject extends AgentSubject, Context>(
       if (typeof outcome === "string") {
         await hooks?.[outcome]?.(ctx);
       } else {
-        await hooks?.settle?.({ ...ctx, ...outcome });
+        // Only copy billing data. Request, signals and app context retain identity.
+        await hooks?.settle?.({ ...ctx, ...structuredClone(outcome) });
       }
     } catch (error) {
       onFailure(error, id);
