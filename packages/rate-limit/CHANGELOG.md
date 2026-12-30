@@ -1,7 +1,4 @@
----
-packages:
-  "@dimah-agent/rate-limit": minor
----
+## @dimah-agent/rate-limit@0.5.0
 
 ### Limit requests across chat and background jobs
 
