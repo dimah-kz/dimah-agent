@@ -1,3 +1,11 @@
+## @dimah-agent/usage@0.8.0
+
+### Give a delayed settlement more time
+
+`agents.usage.deferExpiry({ id, until })` extends the deadline of one
+liable attempt while keeping its credits and open slot. Cleanup can
+process other holds, and the result tells you if expiry already won.
+
 ## @dimah-agent/usage@0.7.0
 
 ### Limit tool executions and see why a turn ended
