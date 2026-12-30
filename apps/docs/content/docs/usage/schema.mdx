@@ -93,6 +93,15 @@ export const client = AgentUsage.client(
 );
 ```
 
+For faster `summary` and `breakdown` queries on PostgreSQL, set
+`reportSchema` to the same schema as the Prisma client. For example, if
+the usage tables live in `public`, pass
+`prismaAdapter({ prisma, provider: "postgresql", reportSchema: "public" })`.
+Use a server configuration value with 1–63 ASCII letters, digits,
+underscores or hyphens. Leave it unset to read through the Prisma
+models in batches. Raw SQL can otherwise use a different schema from
+the one configured on the client. SQLite needs no extra option.
+
 ## Kysely
 
 Pass your Kysely instance to the adapter. The same client works for

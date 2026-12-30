@@ -22,7 +22,7 @@ export type GenerateInput<
   agent: Name;
   subject: Subject;
   prompt: string | ModelMessage[];
-  /** Same role as the user message id. A retry with this key does not spend twice. */
+  /** Same role as the user message id. The usage plugin enforces deduplication. */
   idempotencyKey: string;
   abortSignal?: AbortSignal;
   /** Save a validated job result in application storage before settlement. */

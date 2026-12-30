@@ -2,6 +2,7 @@ import { compareIds, byExpiry } from "./expiry";
 import { UniqueConstraintError } from "fumadb";
 import { increment } from "fumadb/query";
 import { isAgentError } from "@dimah-agent/server";
+import { reportFor } from "./report";
 import { fumaHistory } from "./fuma-history";
 import { asNumber, checkCapacity, MAX_OPEN_HOLDS, usageError } from "./credits";
 import {
@@ -45,7 +46,7 @@ export function createFumaLedger(client: AgentUsageClient): UsageStore {
   }
 
   return {
-    ...fumaHistory(withStore),
+    ...fumaHistory(withStore, reportFor(client.adapter)),
     getOperation(input) {
       return withStore((db) => findOperation(db, input, "open-or-settled"));
     },

@@ -9,6 +9,7 @@ import {
   type UIMessage,
 } from "ai";
 import { agentError } from "../error";
+import type { SetupContext } from "./begin";
 import type { AgentSubject, TurnTrigger } from "../plugin/types";
 
 /** Only app-verified history can continue a tool call. Reuse its ID across retries. */
@@ -19,15 +20,14 @@ export interface TrustedContinuation {
 
 type PreparedMessages = UIMessage[] | TrustedContinuation;
 
-interface ChatInput<Subject, Context> {
+type ChatInput<Subject extends AgentSubject, Context> = SetupContext<
+  Subject,
+  Context
+> & {
   messages: UIMessage[];
-  subject: Subject;
-  context: Context;
-  agent: string;
   request: Request;
-  abortSignal: AbortSignal;
   trigger: Exclude<TurnTrigger, "generate">;
-}
+};
 
 export type PrepareMessages<Subject extends AgentSubject, Context> = (
   input: ChatInput<Subject, Context>,

@@ -15,7 +15,7 @@ const job = {
   idempotencyKey: "job",
 };
 
-function searchModel() {
+function searchModel(report = true, inputTokens = 3) {
   const call = {
     type: "tool-call",
     toolCallId: "one",
@@ -25,8 +25,17 @@ function searchModel() {
   const finish = {
     finishReason: { unified: "tool-calls", raw: "tool-calls" },
     usage: {
-      inputTokens: { total: 3, noCache: 2, cacheRead: 1, cacheWrite: 0 },
-      outputTokens: { total: 2, text: 1, reasoning: 1 },
+      inputTokens: {
+        total: report ? inputTokens : undefined,
+        noCache: report ? 2 : undefined,
+        cacheRead: report ? 1 : undefined,
+        cacheWrite: report ? 0 : undefined,
+      },
+      outputTokens: {
+        total: report ? 2 : undefined,
+        text: report ? 1 : undefined,
+        reasoning: report ? 1 : undefined,
+      },
     },
   } as const;
   return new MockLanguageModelV4({
@@ -44,6 +53,235 @@ function searchModel() {
 }
 
 describe("usage pricing", () => {
+  it.each([0, 1])(
+    "stops before pricing invalid token counts on step %i",
+    async (invalidStep) => {
+      const valid = searchModel();
+      const invalid = searchModel(true, -1);
+      const price = vi.fn(() => 1);
+      const stopWhen = vi.fn(() => false);
+      const agents = dimahAgent({
+        resolveSubject: () => subject,
+        agents: {
+          support: {
+            model: valid,
+            maxSteps: 3,
+            prepareStep: ({ stepNumber }) => ({
+              model: stepNumber === invalidStep ? invalid : valid,
+            }),
+            connect: () => ({
+              tools: {
+                search: tool({
+                  inputSchema: z.object({}),
+                  execute: () => "ok",
+                }),
+              },
+            }),
+            policy: () => ({ tools: ["search"] }),
+          },
+        },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({ hold: 10, budgets: [{ id: "team", limit: 20 }] }),
+            toCredits: price,
+            stopWhen,
+            canReadBudget: () => false,
+          }),
+        ],
+      });
+      await expect(agents.api.generate(job)).rejects.toThrow();
+      expect(valid.doGenerateCalls).toHaveLength(invalidStep);
+      expect(invalid.doGenerateCalls).toHaveLength(1);
+      expect(price).toHaveBeenCalledTimes(invalidStep);
+      expect(stopWhen).toHaveBeenCalledTimes(invalidStep);
+      expect(await agents.usage.budget({ id: "team" })).toMatchObject({
+        used: 10,
+        openHolds: 1,
+      });
+    },
+  );
+
+  it.each(["hold", "toCredits"] as const)(
+    "applies the %s fallback to missing step totals without another model call",
+    async (unreportedUsage) => {
+      const provider = searchModel(false);
+      const price = vi.fn(() => 4);
+      const stopWhen = vi.fn(() => true);
+      const agents = dimahAgent({
+        resolveSubject: () => subject,
+        agents: {
+          support: {
+            model: provider,
+            connect: () => ({
+              tools: {
+                search: tool({
+                  inputSchema: z.object({}),
+                  execute: () => "ok",
+                }),
+              },
+            }),
+            policy: () => ({ tools: ["search"] }),
+          },
+        },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({ hold: 10, budgets: [{ id: "team", limit: 20 }] }),
+            toCredits: price,
+            canReadBudget: () => false,
+            stopWhen,
+            unreportedUsage,
+          }),
+        ],
+      });
+      await agents.api.generate(job);
+      const expected = unreportedUsage === "hold" ? 10 : 4;
+      expect(stopWhen).toHaveBeenCalledWith(
+        expect.objectContaining({ heldCredits: 10, spentCredits: expected }),
+      );
+      expect(provider.doGenerateCalls).toHaveLength(1);
+      expect(price).toHaveBeenCalledTimes(unreportedUsage === "hold" ? 0 : 2);
+      expect(await agents.usage.budget({ id: "team" })).toMatchObject({
+        used: expected,
+        openHolds: 0,
+      });
+    },
+  );
+
+  it.each(["chat", "job"] as const)(
+    "stops %s after the reported cost reaches the hold",
+    async (source) => {
+      const first = searchModel();
+      const second = searchModel();
+      const agentStop = vi.fn(() => false);
+      const stopWhen = vi.fn<NonNullable<UsageOptions["stopWhen"]>>(
+        async (preview) => {
+          expect(preview.pricingVersion).toBe("v2");
+          expect(preview.source).toBe(source);
+          expect(preview.usage.inputTokens).toBe(3 * preview.steps.length);
+          expect(preview.spentCredits).toBe(preview.steps.length * 5);
+          // A preview cannot change either a later preview or the final charge.
+          const [step] = preview.steps;
+          if (!step) throw new Error("Missing preview step");
+          step.usage.inputTokens = 500;
+          return preview.spentCredits >= preview.heldCredits;
+        },
+      );
+      const close = vi.fn();
+      const agents = dimahAgent({
+        resolveSubject: () => subject,
+        agents: {
+          support: {
+            model: first,
+            prepareStep: ({ stepNumber }) =>
+              stepNumber ? { model: second } : {},
+            connect: () => ({
+              tools: {
+                search: tool({
+                  inputSchema: z.object({}),
+                  execute: () => "ok",
+                }),
+              },
+              close,
+            }),
+            policy: () => ({ tools: ["search"] }),
+            stopWhen: agentStop,
+          },
+        },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({
+              hold: 8,
+              pricingVersion: "v2",
+              budgets: [{ id: "team", limit: 8 }],
+            }),
+            toCredits: ({ steps }) =>
+              steps.reduce(
+                (n, step) =>
+                  n +
+                  (step.usage.inputTokens ?? 0) +
+                  (step.usage.outputTokens ?? 0),
+                0,
+              ),
+            stopWhen,
+            canReadBudget: () => false,
+          }),
+        ],
+      });
+      if (source === "chat") await (await agents.handler(request("m"))).text();
+      else await agents.api.generate(job);
+      expect(stopWhen).toHaveBeenCalledTimes(2);
+      expect(agentStop).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(await agents.usage.budget({ id: "team" })).toMatchObject({
+        used: 10,
+        openHolds: 0,
+      });
+      expect((await agents.usage.listHolds()).holds).toMatchObject([
+        { status: "settled", inputTokens: 6, outputTokens: 4 },
+      ]);
+    },
+  );
+
+  it.each(["chat", "job"] as const)(
+    "settles completed %s work when a cost check fails",
+    async (source) => {
+      const provider = searchModel();
+      const onError = vi.fn();
+      const agents = dimahAgent({
+        resolveSubject: () => subject,
+        onError,
+        agents: {
+          support: {
+            model: provider,
+            connect: () => ({
+              tools: {
+                search: tool({
+                  inputSchema: z.object({}),
+                  execute: () => "ok",
+                }),
+              },
+            }),
+            policy: () => ({ tools: ["search"] }),
+          },
+        },
+        plugins: [
+          usage({
+            ledger: createMemoryLedger(),
+            quote: () => ({ hold: 20, budgets: [{ id: "team", limit: 80 }] }),
+            toCredits: ({ usage }) => usage.totalTokens ?? 0,
+            canReadBudget: () => false,
+            stopWhen: () => {
+              throw new Error("failed check");
+            },
+          }),
+        ],
+      });
+      const result =
+        source === "chat"
+          ? (await agents.handler(request("m"))).text()
+          : agents.api.generate(job);
+      await expect(result).rejects.toMatchObject(
+        source === "chat"
+          ? { message: "failed check" }
+          : { code: "CONFIGURATION_ERROR" },
+      );
+      await vi.waitFor(() =>
+        expect(onError).toHaveBeenCalledWith(
+          expect.objectContaining({ phase: "stopWhen", pluginId: "usage" }),
+        ),
+      );
+      expect(await agents.usage.budget({ id: "team" })).toMatchObject({
+        used: 5,
+        openHolds: 0,
+      });
+      expect(
+        provider.doStreamCalls.length + provider.doGenerateCalls.length,
+      ).toBe(1);
+    },
+  );
   it("settles both model steps if a tool result cannot be serialized for the UI", async () => {
     const wait = Promise.withResolvers<void>();
     const second = model(wait.promise);

@@ -1,3 +1,4 @@
+import type { Report } from "./report";
 import type { FindManyOptions } from "fumadb/query";
 import type { UsageOrm as Orm } from "../fuma-db";
 import { isTurnTrigger } from "../schema/identifiers";
@@ -71,8 +72,10 @@ function holdWhere(
 
 export function fumaHistory(
   withStore: <T>(run: (db: Orm) => Promise<T>) => Promise<T>,
+  report?: Report,
 ) {
   return historyApi({
+    report: report && ((query, by) => withStore(() => report(query, by))),
     positions(query, after, limit) {
       const { budgetId, status, from, to } = query;
       return withStore(async (db) => {

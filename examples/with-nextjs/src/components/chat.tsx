@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { Credits } from "@/components/credits";
+import { Handoff } from "@/components/handoff";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -62,19 +64,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
-import {
-  DEMO_EMAIL,
-  DEMO_NAME,
-  DEMO_PASSWORD,
-  MONTHLY_LIMIT,
-} from "@/lib/session";
-
-interface BudgetSnapshot {
-  id: string;
-  used: number;
-  limit: number;
-  remaining: number;
-}
+import { DEMO_EMAIL, DEMO_NAME, DEMO_PASSWORD } from "@/lib/session";
 
 interface ChatUser {
   id: string;
@@ -88,9 +78,15 @@ const suggestions = [
 
 function turnError(error: Error) {
   try {
-    const body = JSON.parse(error.message) as { message?: string };
+    const body = JSON.parse(error.message) as {
+      message?: string;
+      code?: string;
+      retryAfterSeconds?: number;
+    };
+    if (body.retryAfterSeconds)
+      return `${body.code} · Retry in ${body.retryAfterSeconds}s.`;
     if (typeof body.message === "string" && body.message.length > 0) {
-      return body.message;
+      return body.code ? `${body.code} · ${body.message}` : body.message;
     }
   } catch {
     // The SDK reports the response body as the error message.
@@ -163,8 +159,10 @@ export function ChatApp({
   const router = useRouter();
   const user = initialUser;
   const signedIn = user !== null;
-  const [budget, setBudget] = useState<BudgetSnapshot | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refreshBudget = () => setRevision((value) => value + 1);
   const [input, setInput] = useState("");
+  const [racing, setRacing] = useState(false);
   const [raceNote, setRaceNote] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -174,44 +172,15 @@ export function ChatApp({
   });
   const busy = status === "submitted" || status === "streaming";
   const canSend = input.trim().length > 0 && !busy;
-  const budgetId = user ? `month:${user.id}` : null;
-
-  useEffect(() => {
-    if (!budgetId) return;
-    let cancelled = false;
-    void (async () => {
-      const response = await fetch(
-        `/api/agent/usage/budget?id=${encodeURIComponent(budgetId)}`,
-      );
-      if (cancelled) return;
-      if (!response.ok) {
-        setBudget(null);
-        return;
-      }
-      setBudget((await response.json()) as BudgetSnapshot);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [budgetId, status]);
+  const reply = messages.findLast(
+    (message) => message.role === "assistant" && messageText(message.parts),
+  );
 
   useEffect(() => {
     if (!copiedId) return;
     const timeout = setTimeout(() => setCopiedId(null), 2000);
     return () => clearTimeout(timeout);
   }, [copiedId]);
-
-  async function refreshBudget() {
-    if (!budgetId) return;
-    const response = await fetch(
-      `/api/agent/usage/budget?id=${encodeURIComponent(budgetId)}`,
-    );
-    if (!response.ok) {
-      setBudget(null);
-      return;
-    }
-    setBudget((await response.json()) as BudgetSnapshot);
-  }
 
   async function signIn() {
     setAuthError(null);
@@ -228,7 +197,6 @@ export function ChatApp({
 
   async function signOut() {
     await authClient.signOut();
-    setBudget(null);
     setRaceNote(null);
     router.refresh();
   }
@@ -236,12 +204,14 @@ export function ChatApp({
   function send(text: string) {
     const next = text.trim();
     if (!next || busy) return;
+    setRaceNote(null);
     void sendMessage({ text: next });
     setInput("");
   }
 
   async function sendOverlappingTurns() {
     setRaceNote(null);
+    setRacing(true);
     const sendTurn = (text: string) =>
       fetch("/api/agent/support", {
         method: "POST",
@@ -257,22 +227,31 @@ export function ChatApp({
           ],
         }),
       });
-    const [first, second] = await Promise.all([
-      sendTurn("first overlapping turn"),
-      sendTurn("second overlapping turn"),
-    ]);
-    const statuses = [first.status, second.status].sort((a, b) => a - b);
-    setRaceNote(
-      statuses[0] === 200 && statuses[1] === 402
-        ? "One turn streamed. The other returned QUOTA_EXCEEDED."
-        : `Unexpected statuses: ${first.status} and ${second.status}.`,
-    );
-    await Promise.all([first.text(), second.text()]);
-    await refreshBudget();
+    try {
+      const responses = await Promise.all([
+        sendTurn("first overlapping turn"),
+        sendTurn("second overlapping turn"),
+      ]);
+      refreshBudget();
+      const outcomes = await Promise.all(
+        responses.map(async (response) => {
+          const text = await response.text();
+          return response.ok ? "Streamed" : turnError(new Error(text));
+        }),
+      );
+      setRaceNote(outcomes.join(" · "));
+    } catch {
+      setRaceNote(
+        "A request failed. Check the credit balance before retrying.",
+      );
+    } finally {
+      setRacing(false);
+      refreshBudget();
+    }
   }
 
   return (
-    <main className="mx-auto flex h-svh w-full max-w-3xl flex-col gap-4 p-4 md:p-8">
+    <main className="mx-auto flex min-h-svh w-full max-w-6xl flex-col gap-4 p-4 md:p-8">
       {!signedIn ? (
         <>
           <Card>
@@ -309,256 +288,265 @@ export function ChatApp({
           </Empty>
         </>
       ) : (
-        <MessageScrollerProvider autoScroll>
-          <Card className="flex min-h-0 flex-1 flex-col gap-0 py-0">
-            <CardHeader className="border-b py-(--card-spacing)">
-              <CardTitle>Support agent</CardTitle>
-              <CardDescription>
-                The browser sends the agent name. The server owns the model, the
-                tool allow-list, and the credit hold.
-              </CardDescription>
-              <CardAction>
-                <Button variant="outline" onClick={() => void signOut()}>
-                  Sign out
-                </Button>
-              </CardAction>
-              <div className="col-span-full flex flex-wrap items-center gap-2 pt-2">
-                <Badge>Signed in as {user.name}</Badge>
-                <Badge variant="secondary">
-                  {!budget
-                    ? "Loading budget"
-                    : budget.limit > 0
-                      ? `${budget.remaining} of ${budget.limit} credits left`
-                      : `${MONTHLY_LIMIT} of ${MONTHLY_LIMIT} credits left`}
-                </Badge>
-                <Badge variant="outline">Hold 80 · limit 100</Badge>
-                <Badge variant="outline">{modelLabel}</Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
-              {messages.length === 0 ? (
-                <Empty className="h-full">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <MessageCircleDashedIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>No messages yet</EmptyTitle>
-                    <EmptyDescription>
-                      Send a message, or fire two overlapping turns to see the
-                      second hold refused.
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      {suggestions.map((suggestion) => (
-                        <Button
-                          key={suggestion}
-                          variant="outline"
-                          size="sm"
-                          onClick={() => send(suggestion)}
-                        >
-                          {suggestion}
-                        </Button>
-                      ))}
-                    </div>
-                  </EmptyContent>
-                </Empty>
-              ) : (
-                <MessageScroller>
-                  <MessageScrollerViewport>
-                    <MessageScrollerContent
-                      aria-busy={busy}
-                      className="gap-6 p-(--card-spacing)"
-                    >
-                      {messages.map((message) => {
-                        if (message.role === "user") {
-                          return (
-                            <MessageScrollerItem
-                              key={message.id}
-                              messageId={message.id}
-                              scrollAnchor
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div className="flex h-[max(38rem,80svh)] min-w-0 flex-col lg:h-[max(40rem,calc(100svh-4rem))]">
+            <MessageScrollerProvider autoScroll>
+              <Card className="flex min-h-0 flex-1 flex-col gap-0 py-0">
+                <CardHeader className="border-b py-(--card-spacing)">
+                  <CardTitle>Support agent</CardTitle>
+                  <CardDescription>
+                    Chat can search the repository through MCP.
+                  </CardDescription>
+                  <CardAction>
+                    <Button variant="outline" onClick={() => void signOut()}>
+                      Sign out
+                    </Button>
+                  </CardAction>
+                  <div className="col-span-full flex flex-wrap items-center gap-2 pt-2">
+                    <Badge>Signed in as {user.name}</Badge>
+                    <Badge variant="secondary">search_code</Badge>
+                    <Badge variant="outline">{modelLabel}</Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+                  {messages.length === 0 ? (
+                    <Empty className="h-full">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <MessageCircleDashedIcon />
+                        </EmptyMedia>
+                        <EmptyTitle>No messages yet</EmptyTitle>
+                        <EmptyDescription>
+                          Send a message, or fire two overlapping turns to see
+                          the second hold refused.
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          {suggestions.map((suggestion) => (
+                            <Button
+                              key={suggestion}
+                              variant="outline"
+                              size="sm"
+                              onClick={() => send(suggestion)}
                             >
-                              <Message align="end">
-                                <MessageContent>
-                                  <Bubble align="end" variant="muted">
-                                    <BubbleContent>
-                                      {messageText(message.parts)}
-                                    </BubbleContent>
-                                  </Bubble>
-                                </MessageContent>
-                              </Message>
+                              {suggestion}
+                            </Button>
+                          ))}
+                        </div>
+                      </EmptyContent>
+                    </Empty>
+                  ) : (
+                    <MessageScroller>
+                      <MessageScrollerViewport>
+                        <MessageScrollerContent
+                          aria-busy={busy}
+                          className="gap-6 p-(--card-spacing)"
+                        >
+                          {messages.map((message) => {
+                            if (message.role === "user") {
+                              return (
+                                <MessageScrollerItem
+                                  key={message.id}
+                                  messageId={message.id}
+                                  scrollAnchor
+                                >
+                                  <Message align="end">
+                                    <MessageContent>
+                                      <Bubble align="end" variant="muted">
+                                        <BubbleContent>
+                                          {messageText(message.parts)}
+                                        </BubbleContent>
+                                      </Bubble>
+                                    </MessageContent>
+                                  </Message>
+                                </MessageScrollerItem>
+                              );
+                            }
+
+                            const text = messageText(message.parts);
+                            const tools = toolParts(message.parts);
+                            const streaming =
+                              busy && message.id === messages.at(-1)?.id;
+
+                            return (
+                              <MessageScrollerItem
+                                key={message.id}
+                                messageId={message.id}
+                              >
+                                <Message>
+                                  <MessageContent className="gap-2">
+                                    {tools.map((part) => (
+                                      <Badge
+                                        key={part.toolCallId ?? part.type}
+                                        variant="outline"
+                                      >
+                                        {toolLabel(part)}
+                                      </Badge>
+                                    ))}
+                                    {text ? (
+                                      <p className="whitespace-pre-wrap">
+                                        {text}
+                                      </p>
+                                    ) : streaming ? (
+                                      <Marker role="status">
+                                        <MarkerIcon>
+                                          <Spinner />
+                                        </MarkerIcon>
+                                        <MarkerContent className="shimmer">
+                                          Thinking...
+                                        </MarkerContent>
+                                      </Marker>
+                                    ) : null}
+                                    {text && !streaming ? (
+                                      <MessageFooter className="px-0">
+                                        <MessageAction
+                                          label={
+                                            copiedId === message.id
+                                              ? "Copied"
+                                              : "Copy"
+                                          }
+                                          onClick={() => {
+                                            void navigator.clipboard
+                                              .writeText(text)
+                                              .then(() =>
+                                                setCopiedId(message.id),
+                                              )
+                                              .catch(() => undefined);
+                                          }}
+                                        >
+                                          {copiedId === message.id ? (
+                                            <CheckIcon />
+                                          ) : (
+                                            <CopyIcon />
+                                          )}
+                                        </MessageAction>
+                                        <MessageAction
+                                          label="Retry"
+                                          disabled={busy}
+                                          onClick={() => {
+                                            void regenerate({
+                                              messageId: message.id,
+                                            });
+                                          }}
+                                        >
+                                          <RefreshCcwIcon />
+                                        </MessageAction>
+                                      </MessageFooter>
+                                    ) : null}
+                                  </MessageContent>
+                                </Message>
+                              </MessageScrollerItem>
+                            );
+                          })}
+                          {status === "submitted" ? (
+                            <MessageScrollerItem messageId="thinking">
+                              <Marker role="status">
+                                <MarkerIcon>
+                                  <Spinner />
+                                </MarkerIcon>
+                                <MarkerContent className="shimmer">
+                                  Thinking...
+                                </MarkerContent>
+                              </Marker>
                             </MessageScrollerItem>
-                          );
-                        }
-
-                        const text = messageText(message.parts);
-                        const tools = toolParts(message.parts);
-                        const streaming =
-                          busy && message.id === messages.at(-1)?.id;
-
-                        return (
-                          <MessageScrollerItem
-                            key={message.id}
-                            messageId={message.id}
-                          >
-                            <Message>
-                              <MessageContent className="gap-2">
-                                {tools.map((part) => (
-                                  <Badge
-                                    key={part.toolCallId ?? part.type}
-                                    variant="outline"
-                                  >
-                                    {toolLabel(part)}
-                                  </Badge>
-                                ))}
-                                {text ? (
-                                  <p className="whitespace-pre-wrap">{text}</p>
-                                ) : streaming ? (
-                                  <Marker role="status">
-                                    <MarkerIcon>
-                                      <Spinner />
-                                    </MarkerIcon>
-                                    <MarkerContent className="shimmer">
-                                      Thinking...
-                                    </MarkerContent>
-                                  </Marker>
-                                ) : null}
-                                {text && !streaming ? (
-                                  <MessageFooter className="px-0">
-                                    <MessageAction
-                                      label={
-                                        copiedId === message.id
-                                          ? "Copied"
-                                          : "Copy"
-                                      }
-                                      onClick={() => {
-                                        void navigator.clipboard
-                                          .writeText(text)
-                                          .then(() => setCopiedId(message.id))
-                                          .catch(() => undefined);
-                                      }}
-                                    >
-                                      {copiedId === message.id ? (
-                                        <CheckIcon />
-                                      ) : (
-                                        <CopyIcon />
-                                      )}
-                                    </MessageAction>
-                                    <MessageAction
-                                      label="Retry"
-                                      disabled={busy}
-                                      onClick={() => {
-                                        void regenerate({
-                                          messageId: message.id,
-                                        });
-                                      }}
-                                    >
-                                      <RefreshCcwIcon />
-                                    </MessageAction>
-                                  </MessageFooter>
-                                ) : null}
-                              </MessageContent>
-                            </Message>
-                          </MessageScrollerItem>
-                        );
-                      })}
-                      {status === "submitted" ? (
-                        <MessageScrollerItem messageId="thinking">
-                          <Marker role="status">
-                            <MarkerIcon>
-                              <Spinner />
-                            </MarkerIcon>
-                            <MarkerContent className="shimmer">
-                              Thinking...
-                            </MarkerContent>
-                          </Marker>
-                        </MessageScrollerItem>
-                      ) : null}
-                    </MessageScrollerContent>
-                  </MessageScrollerViewport>
-                  <MessageScrollerButton />
-                </MessageScroller>
-              )}
-            </CardContent>
-            {error || raceNote ? (
-              <div className="flex flex-col gap-2 px-(--card-spacing) pt-3">
-                {error ? (
-                  <Alert variant="destructive">
-                    <CircleAlertIcon />
-                    <AlertTitle>Turn refused</AlertTitle>
-                    <AlertDescription>{turnError(error)}</AlertDescription>
-                  </Alert>
+                          ) : null}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton />
+                    </MessageScroller>
+                  )}
+                </CardContent>
+                {error || raceNote ? (
+                  <div className="flex flex-col gap-2 px-(--card-spacing) pt-3">
+                    {error ? (
+                      <Alert variant="destructive">
+                        <CircleAlertIcon />
+                        <AlertTitle>Turn refused</AlertTitle>
+                        <AlertDescription>{turnError(error)}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    {raceNote ? (
+                      <Alert>
+                        <AlertTitle>Overlapping turns</AlertTitle>
+                        <AlertDescription>{raceNote}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                  </div>
                 ) : null}
-                {raceNote ? (
-                  <Alert>
-                    <AlertTitle>Overlapping turns</AlertTitle>
-                    <AlertDescription>{raceNote}</AlertDescription>
-                  </Alert>
-                ) : null}
-              </div>
-            ) : null}
-            <CardFooter className="flex-col items-stretch gap-2">
-              <form
-                ref={formRef}
-                className="w-full"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  send(input);
-                }}
-              >
-                <InputGroup>
-                  <InputGroupTextarea
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                    placeholder="Ask the support agent"
-                    aria-label="Message"
-                    disabled={busy}
-                    className="min-h-14 p-3"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        formRef.current?.requestSubmit();
-                      }
+                <CardFooter className="flex-col items-stretch gap-2">
+                  <form
+                    ref={formRef}
+                    className="w-full"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      send(input);
                     }}
-                  />
-                  <InputGroupAddon align="block-end" className="pt-1">
-                    {busy ? (
-                      <InputGroupButton
-                        type="button"
-                        variant="outline"
-                        size="icon-sm"
-                        className="ml-auto rounded-full"
-                        aria-label="Stop"
-                        onClick={() => stop()}
-                      >
-                        <SquareIcon />
-                      </InputGroupButton>
-                    ) : (
-                      <InputGroupButton
-                        type="submit"
-                        variant="default"
-                        size="icon-sm"
-                        className="ml-auto rounded-full"
-                        disabled={!canSend}
-                        aria-label="Send"
-                      >
-                        <ArrowUpIcon />
-                      </InputGroupButton>
-                    )}
-                  </InputGroupAddon>
-                </InputGroup>
-              </form>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void sendOverlappingTurns()}
-                disabled={busy}
-              >
-                Send two overlapping turns
-              </Button>
-            </CardFooter>
-          </Card>
-        </MessageScrollerProvider>
+                  >
+                    <InputGroup>
+                      <InputGroupTextarea
+                        value={input}
+                        onChange={(event) => setInput(event.target.value)}
+                        placeholder="Ask the support agent"
+                        aria-label="Message"
+                        disabled={busy}
+                        className="min-h-14 p-3"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !event.shiftKey) {
+                            event.preventDefault();
+                            formRef.current?.requestSubmit();
+                          }
+                        }}
+                      />
+                      <InputGroupAddon align="block-end" className="pt-1">
+                        {busy ? (
+                          <InputGroupButton
+                            type="button"
+                            variant="outline"
+                            size="icon-sm"
+                            className="ml-auto rounded-full"
+                            aria-label="Stop"
+                            onClick={() => stop()}
+                          >
+                            <SquareIcon />
+                          </InputGroupButton>
+                        ) : (
+                          <InputGroupButton
+                            type="submit"
+                            variant="default"
+                            size="icon-sm"
+                            className="ml-auto rounded-full"
+                            disabled={!canSend}
+                            aria-label="Send"
+                          >
+                            <ArrowUpIcon />
+                          </InputGroupButton>
+                        )}
+                      </InputGroupAddon>
+                    </InputGroup>
+                  </form>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void sendOverlappingTurns()}
+                    disabled={busy || racing}
+                  >
+                    Send two overlapping turns
+                  </Button>
+                </CardFooter>
+              </Card>
+            </MessageScrollerProvider>
+          </div>
+          <aside className="flex min-w-0 flex-col gap-4">
+            <Credits userId={user.id} status={status} revision={revision} />
+            <Handoff
+              key={reply?.id}
+              replyId={reply?.id}
+              disabled={busy || racing}
+              refresh={refreshBudget}
+            />
+          </aside>
+        </div>
       )}
     </main>
   );

@@ -1,4 +1,9 @@
 import { createMCPClient } from "@ai-sdk/mcp";
+import { rateLimit } from "@dimah-agent/rate-limit";
+import {
+  createRateLimitTable,
+  kyselyRateLimitStore,
+} from "@dimah-agent/rate-limit/kysely";
 import { dimahAgent } from "@dimah-agent/server";
 import { usage } from "@dimah-agent/usage";
 import { auth } from "./auth";
@@ -7,13 +12,14 @@ import { ensureExample } from "./ensure";
 import { mcpHandler } from "./mcp-server";
 import { mcpToken } from "./mcp-token";
 import { exampleModel } from "./model";
-import { MONTHLY_LIMIT, TURN_HOLD } from "./session";
-
-export { MONTHLY_LIMIT, TURN_HOLD };
-
-export function monthBudget(subjectId: string) {
-  return `month:${subjectId}`;
-}
+import {
+  monthBudget,
+  MONTHLY_LIMIT,
+  REQUEST_LIMIT,
+  TURN_HOLD,
+  WINDOW_SECONDS,
+} from "./session";
+import { appDb, saveReply } from "./replies";
 
 const globalForAgents = globalThis as typeof globalThis & {
   agents?: ReturnType<typeof createAgents>;
@@ -22,6 +28,8 @@ const globalForAgents = globalThis as typeof globalThis & {
 async function createAgents() {
   await ensureExample();
   const client = await usageClient();
+  const limits = appDb();
+  await createRateLimitTable(limits);
   return dimahAgent({
     async resolveSubject({ request }) {
       const session = await auth.api.getSession({ headers: request.headers });
@@ -31,8 +39,15 @@ async function createAgents() {
       support: {
         model: exampleModel(),
         instructions:
-          "You are the support agent. Use search_code to look up the repository. You cannot open issues.",
-        async connect({ subject, abortSignal }) {
+          "You are the support agent. Use search_code when available. Keep replies brief. You cannot open issues.",
+        chat: {
+          onEnd({ subject, responseMessage, outcome }) {
+            if (outcome.status === "completed")
+              return saveReply(subject.id, responseMessage);
+          },
+        },
+        async connect({ subject, abortSignal, source }) {
+          if (source === "job") return { tools: {} };
           const mcp = await createMCPClient({
             transport: {
               type: "http",
@@ -49,10 +64,22 @@ async function createAgents() {
             throw error;
           }
         },
-        policy: () => ({ tools: ["search_code"] }),
+        policy: ({ source }) => ({
+          tools: source === "chat" ? ["search_code"] : [],
+        }),
       },
     },
     plugins: [
+      rateLimit({
+        store: kyselyRateLimitStore(limits),
+        rules: ({ subject }) => [
+          {
+            key: subject.id,
+            limit: REQUEST_LIMIT,
+            windowMs: WINDOW_SECONDS * 1000,
+          },
+        ],
+      }),
       usage({
         client,
         quote: ({ subject }) => ({
@@ -61,6 +88,8 @@ async function createAgents() {
         }),
         toCredits: ({ usage: tokens }) =>
           (tokens.inputTokens ?? 0) + (tokens.outputTokens ?? 0) * 4,
+        stopWhen: ({ spentCredits, heldCredits }) =>
+          spentCredits >= heldCredits,
         canReadBudget: ({ subject, id }) => id === monthBudget(subject.id),
       }),
     ],

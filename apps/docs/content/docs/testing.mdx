@@ -1,0 +1,67 @@
+---
+title: Testing
+metaTitle: Test chat and jobs with createTestAgent
+description: Exercise tool permissions and plugin hooks on both server entry points using a local AI SDK mock.
+keywords: [createTestAgent, MockLanguageModelV4, testing]
+icon: FlaskConical
+---
+
+`createTestAgent` runs a single agent named `test` through the real
+HTTP handler and job API without a provider key.
+
+```ts title="support.test.ts"
+import assert from "node:assert/strict";
+import { createTestAgent } from "@dimah-agent/server/testing";
+import { jsonSchema } from "ai";
+
+const subject = { id: "rep" };
+const { agents, chat, model } = createTestAgent({
+  subject,
+  agent: {
+    connect: () => ({
+      tools: { lookup: { inputSchema: jsonSchema({ type: "object" }) } },
+    }),
+    policy: ({ source }) => ({ tools: source === "chat" ? ["lookup"] : [] }),
+  },
+});
+
+const response = await chat({
+  messages: [
+    {
+      id: "m1",
+      role: "user",
+      parts: [{ type: "text", text: "Order status?" }],
+    },
+  ],
+});
+assert.equal(response.status, 200);
+await response.text();
+
+await agents.api.generate({
+  agent: "test",
+  subject,
+  prompt: "Write a handoff",
+  idempotencyKey: "job-1",
+});
+
+assert.deepEqual(
+  model.doStreamCalls[0]?.tools?.map((t) => t.name),
+  ["lookup"],
+);
+assert.deepEqual(model.doGenerateCalls[0]?.tools ?? [], []);
+```
+
+The default model returns `"ok"` with four input tokens and one output
+token. Set `reply` for a different text response. To simulate tool calls,
+multiple steps or failures, pass a `MockLanguageModelV4` from `ai/test`
+as the top-level `model`.
+
+`agent` accepts the usual [agent options](/docs/agents#agent-options)
+except the model. The helper supplies the chat subject and optional
+`context`. Pass the same values explicitly to a job. Use `chat(body, signal)`
+for cancellation or `agents.handler(request)` for a custom HTTP request.
+Read the stream before asserting final state.
+
+Pass `plugins` and `onError` as you would to `dimahAgent`. Each test
+can create a fresh [in-memory ledger](/docs/usage) and
+[rate limit store](/docs/rate-limit#test-a-policy).

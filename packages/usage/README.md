@@ -169,6 +169,18 @@ const { total, groups } = await agents.usage.breakdown({
 Use `by: "agent"` to compare agents or `by: "source"` to compare chat
 and background jobs. Groups with the most settled credits come first.
 
+The SQL adapters can aggregate reports directly in the database. With
+Prisma on PostgreSQL, [set `reportSchema`](https://agent.dimah.dev/docs/usage/schema#prisma)
+to match the client schema to enable this optimization.
+
+## Stop before another model step
+
+Set `stopWhen: ({ spentCredits, heldCredits }) => spentCredits >= heldCredits`
+in `usage()` to [stop a tool loop](https://agent.dimah.dev/docs/usage/quote#stop-before-another-model-step)
+when completed work reaches the hold. This can run `toCredits` multiple
+times. Keep pricing free of side effects. A single step can exceed the
+hold and the ledger settles the full reported charge.
+
 ## Schedule cleanup
 
 Run `agents.usage.releaseExpired()` from a recurring server job. If a

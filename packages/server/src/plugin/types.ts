@@ -83,6 +83,10 @@ export interface AgentPlugin<
     commitAdmission?: (
       ctx: TurnContext<Subject, Context>,
     ) => Promise<void> | void;
+    /** Stop before another SDK step. Only receives completed step metrics. */
+    stopWhen?: (
+      ctx: SettleContext<Subject, Context>,
+    ) => boolean | PromiseLike<boolean>;
     /** Provider usage arrived. */
     settle?: (ctx: SettleContext<Subject, Context>) => Promise<void> | void;
     /** No provider call or tool execution started. Release anything `admit` reserved. */

@@ -144,6 +144,12 @@ Both methods match all supplied filters. Names and IDs follow the
 [same rules as reservations](/docs/usage/holds#valid-ids), including
 case and whitespace.
 
+Kysely, Drizzle and Prisma on SQLite aggregate `summary` and `breakdown`
+in the database. On PostgreSQL, Kysely and Drizzle use the same tables
+as the ledger. For Prisma on PostgreSQL, [set the report schema](/docs/usage/schema#prisma)
+to enable SQL aggregation. Each SQL report reads groups and totals
+together. To read individual attempts, use `listHolds`.
+
 The report covers all matching attempts created in December, even if they
 closed in January. Each hold counts once in each linked budget. The
 `status`, `limit`, and `cursor` options apply only to `listHolds`.
