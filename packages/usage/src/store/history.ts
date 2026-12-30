@@ -74,14 +74,24 @@ export interface SummaryInput extends HistoryFilters {
   budgetId: string;
 }
 
-export interface UsageSummary extends Tokens {
+interface SettlementStats {
+  /** Settlements with neither an input nor an output count. */
+  unreported: number;
+  /** Settlements that cost more than their original reservation. */
+  overHoldCount: number;
+  /** Sum of the positive differences, computed per settled attempt. */
+  overHoldCredits: number;
+  /** Liable holds kept at expiry, excluding refunded pending holds. */
+  expiredLiableCount: number;
+  expiredLiableCredits: number;
+}
+
+export interface UsageSummary extends Tokens, SettlementStats {
   budgetId: string;
   counts: Record<HoldStatus, number>;
   /** Open holds only. */
   reservedCredits: number;
   settledCredits: number;
-  /** Settlements with neither an input nor an output count. */
-  unreported: number;
 }
 
 export interface BreakdownInput extends SummaryInput {
@@ -141,10 +151,9 @@ function bucket(value: Date | undefined, unit: TimeUnit) {
   return start.toISOString();
 }
 
-export interface ReportRow extends Metrics {
+export interface ReportRow extends Metrics, SettlementStats {
   key: string | null;
   count: number;
-  unreported: number;
 }
 
 interface HistoryStore {
@@ -159,7 +168,11 @@ interface HistoryStore {
     ids: string[],
     query: HistoryQuery,
     by?: Dimension,
-  ): Promise<(Metrics & Partial<Pick<HoldSnapshot, Dimension>>)[]>;
+  ): Promise<
+    (Metrics &
+      Pick<HoldSnapshot, "closeReason"> &
+      Partial<Pick<HoldSnapshot, Dimension>>)[]
+  >;
   prune(before: Date, limit: number): Promise<number>;
 }
 
@@ -249,6 +262,10 @@ function emptySummary(budgetId: string): UsageSummary {
     reservedCredits: 0,
     settledCredits: 0,
     unreported: 0,
+    overHoldCount: 0,
+    overHoldCredits: 0,
+    expiredLiableCount: 0,
+    expiredLiableCredits: 0,
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
@@ -263,7 +280,15 @@ function addToSummary(summary: UsageSummary, row: ReportRow) {
     summary.settledCredits = asNumber(
       summary.settledCredits + asNumber(row.settledCredits),
     );
-    summary.unreported = asNumber(summary.unreported + row.unreported);
+    for (const field of [
+      "unreported",
+      "overHoldCount",
+      "overHoldCredits",
+      "expiredLiableCount",
+      "expiredLiableCredits",
+    ] as const) {
+      summary[field] = asNumber(summary[field] + row[field]);
+    }
     for (const field of tokenFields) {
       if (row[field] !== null)
         summary[field] = asNumber((summary[field] ?? 0) + row[field]);
@@ -305,10 +330,17 @@ export function historyApi(store: HistoryStore): HistoryApi {
             ? bucket(row.createdAt, by)
             : row[by];
         if (key === undefined) throw usageError("STORE_UNAVAILABLE");
+        const charged = row.settledCredits ?? 0;
+        const excess = Math.max(0, charged - row.reservedCredits);
+        const kept = row.status === "settled" && row.closeReason === "expired";
         yield {
           ...row,
           key,
           count: 1,
+          overHoldCount: Number(excess > 0),
+          overHoldCredits: excess,
+          expiredLiableCount: Number(kept),
+          expiredLiableCredits: kept ? charged : 0,
           unreported: Number(
             row.inputTokens === null && row.outputTokens === null,
           ),

@@ -242,6 +242,7 @@ describe("operation identity", () => {
     });
     const verified: UIMessage[] = [];
     const saved: UIMessage[] = [];
+    const afterApproval = model();
     const { agents, onError } = setup({
       model: provider,
       chat: {
@@ -254,8 +255,8 @@ describe("operation identity", () => {
           lookup: { inputSchema: z.object({}), needsApproval: true, execute },
         },
       }),
-      policy: () => ({ tools: ["lookup"] }),
-      prepareStep: () => (verified.length ? { model: model() } : {}),
+      policy: () => ({ tools: ["lookup"], toolLimits: { lookup: 1 } }),
+      prepareStep: () => (verified.length ? { model: afterApproval } : {}),
       prepareMessages: ({ messages, trigger }) =>
         trigger === "continue" && verified.length
           ? { messages: verified, operationId: "approval-1" }
@@ -339,6 +340,8 @@ describe("operation identity", () => {
     );
     expect(answer?.id).toBe(assistant.id);
     expect(saved[1]?.id).toBe(assistant.id);
+    expect(afterApproval.doStreamCalls).toHaveLength(1);
+    expect(afterApproval.doStreamCalls[0]?.tools ?? []).toEqual([]);
     await expect(send()).rejects.toThrow("TURN_SETTLED");
     expect(execute).toHaveBeenCalledTimes(1);
     expect(await agents.usage.budget({ id: "user" })).toMatchObject({

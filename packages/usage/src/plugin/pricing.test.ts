@@ -155,6 +155,7 @@ describe("usage pricing", () => {
       const first = searchModel();
       const second = searchModel();
       const agentStop = vi.fn(() => false);
+      const save = vi.fn();
       const stopWhen = vi.fn<NonNullable<UsageOptions["stopWhen"]>>(
         async (preview) => {
           expect(preview.pricingVersion).toBe("v2");
@@ -187,6 +188,7 @@ describe("usage pricing", () => {
             }),
             policy: () => ({ tools: ["search"] }),
             stopWhen: agentStop,
+            chat: { onEnd: save },
           },
         },
         plugins: [
@@ -211,7 +213,13 @@ describe("usage pricing", () => {
         ],
       });
       if (source === "chat") await (await agents.handler(request("m"))).text();
-      else await agents.api.generate(job);
+      else await agents.api.generate({ ...job, onResult: save });
+      expect(save.mock.calls[0]?.[0]).toMatchObject({
+        stoppedBy: "stop-condition",
+        finishReason: "tool-calls",
+        stepCount: 2,
+        stopReasons: [{ type: "plugin", pluginId: "usage" }],
+      });
       expect(stopWhen).toHaveBeenCalledTimes(2);
       expect(agentStop).toHaveBeenCalledTimes(2);
       expect(close).toHaveBeenCalledTimes(1);

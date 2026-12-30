@@ -2,7 +2,7 @@ import { createAgentEndpoint } from "@dimah-agent/server";
 import { z } from "zod";
 import { usageError } from "../store/credits";
 import { isUsageId } from "../schema/identifiers";
-import type { UsageApi } from "./usage";
+import type { UsageApi } from "./api";
 
 export function usageEndpoints(
   api: UsageApi,

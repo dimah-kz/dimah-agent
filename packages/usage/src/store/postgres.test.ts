@@ -247,17 +247,18 @@ describe.runIf(connectionString)("PostgreSQL connection pool", () => {
           AgentUsage.client(kyselyAdapter({ db, provider })),
         );
         const budgetId = "month";
-        await scoped.admit({
+        const turn = {
           holdId: "one",
           subjectId: "arya",
           agent: "support",
           userMessageId: "one",
           operationId: "one",
-          trigger: "generate",
+          trigger: "generate" as const,
           now: new Date(),
           pendingTtlMs: 60_000,
-          quote: { hold: 7, budgets: [{ id: budgetId, limit: 10 }] },
-        });
+          quote: { hold: 7, budgets: [{ id: budgetId, limit: 20 }] },
+        };
+        await scoped.admit(turn);
         expect(await scoped.summary({ budgetId })).toMatchObject({
           reservedCredits: 7,
         });
@@ -269,6 +270,31 @@ describe.runIf(connectionString)("PostgreSQL connection pool", () => {
         expect(await drizzleLedger.summary({ budgetId })).toMatchObject({
           reservedCredits: 7,
         });
+        await scoped.markLiable(turn, 60_000);
+        await scoped.settle({ ...turn, credits: 10, inputTokens: 1 });
+        const expired = {
+          ...turn,
+          holdId: "two",
+          userMessageId: "two",
+          operationId: "two",
+        };
+        await scoped.admit(expired);
+        await scoped.markLiable(expired, 60_000);
+        await scoped.releaseExpired(new Date(Date.now() + 120_000));
+        const report = await scoped.breakdown({ budgetId, by: "agent" });
+        expect(report.groups).toMatchObject([
+          {
+            key: "support",
+            settledCredits: 17,
+            overHoldCount: 1,
+            overHoldCredits: 3,
+            expiredLiableCount: 1,
+            expiredLiableCredits: 7,
+          },
+        ]);
+        expect(
+          await drizzleLedger.breakdown({ budgetId, by: "agent" }),
+        ).toEqual(report);
         const prisma = new module.PrismaClient({
           adapter: new PrismaPg(pool, { schema }),
         });
@@ -278,11 +304,9 @@ describe.runIf(connectionString)("PostgreSQL connection pool", () => {
               prismaAdapter({ prisma, provider, reportSchema }),
             );
             const ledger = createFumaLedger(client);
-            expect(
-              await ledger.breakdown({ budgetId, by: "agent" }),
-            ).toMatchObject({
-              groups: [{ key: "support", reservedCredits: 7 }],
-            });
+            expect(await ledger.breakdown({ budgetId, by: "agent" })).toEqual(
+              report,
+            );
           }
         } finally {
           await prisma.$disconnect();
