@@ -1,4 +1,4 @@
-import type { Tool, ToolSet } from "ai";
+import type { ToolSet } from "ai";
 import { agentError } from "../error";
 import type { AgentPolicy, StopReason } from "./types";
 
@@ -41,14 +41,13 @@ export function limitTools(tools: ToolSet, policy: AgentPolicy) {
     if (!available(name)) {
       if (!remaining) blockedTotal = true;
       if (left === 0) blockedNames.add(name);
-      // The SDK turns this into a tool error. Let the step report usage.
-      throw new Error("The tool execution limit for this turn was reached.");
+      return false;
     }
     remaining--;
     if (left !== undefined) perTool.set(name, left - 1);
+    return true;
   }
 
-  const guarded = { ...tools };
   for (const [name, tool] of Object.entries(tools)) {
     if (maxToolCalls === undefined && !perTool.has(name)) continue;
     if (tool.type === "provider" || typeof tool.execute !== "function")
@@ -56,15 +55,10 @@ export function limitTools(tools: ToolSet, policy: AgentPolicy) {
         "CONFIGURATION_ERROR",
         "Tool limits require server-executed tools.",
       );
-    const execute: NonNullable<Tool["execute"]> = tool.execute;
-    const guardedExecute: typeof execute = (input, options) => {
-      claim(name);
-      return execute.call(tool, input, options);
-    };
-    guarded[name] = { ...tool, execute: guardedExecute };
   }
   return {
-    tools: guarded,
+    tools,
+    claim,
     available,
     blocked: () => blockedTotal || blockedNames.size > 0,
     reasons(): StopReason[] {

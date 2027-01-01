@@ -17,6 +17,8 @@ import type { AgentDefinition, StopReason, TurnDetails } from "./types";
 import type { limitTools } from "./tool-limits";
 import { aggregateUsage } from "./usage";
 import { wrapPrepareStep } from "./tools";
+import { toolContext } from "./setup";
+import { toolExecution } from "./tool-execution";
 
 function stepUsage({
   stepNumber,
@@ -50,7 +52,7 @@ interface SdkOptions<S extends AgentSubject, C> {
   completed: StepUsage[];
   markStarted: () => void;
   plugins: readonly AgentPlugin<S, C>[];
-  ctx: TurnContext<S, C>;
+  ctx: TurnContext<S, C> & { abortSignal: AbortSignal };
 }
 
 export function sdkSettings<S extends AgentSubject, C>({
@@ -65,10 +67,14 @@ export function sdkSettings<S extends AgentSubject, C>({
   const { tools, available, blocked } = access;
   const allow = Object.keys(tools);
   const prepare = agent.prepareStep;
+  const turn = Object.freeze(
+    toolContext(ctx, attempt.signal ?? ctx.abortSignal),
+  );
   const prepareStep = wrapPrepareStep(
     allow,
     prepare &&
-      ((options) => prepare({ ...options, steps: appSteps(options.steps) })),
+      ((options) =>
+        prepare({ ...options, steps: appSteps(options.steps) }, turn)),
     agent.maxOutputTokens,
     available,
   );
@@ -124,7 +130,10 @@ export function sdkSettings<S extends AgentSubject, C>({
 
   const guardedPrepare: PrepareStepFunction<ToolSet> = async (options) => {
     try {
-      return await prepareStep(options);
+      turn.abortSignal.throwIfAborted();
+      const result = await prepareStep(options);
+      turn.abortSignal.throwIfAborted();
+      return result;
     } catch (error) {
       attempt.phase = "prepareStep";
       throw error;
@@ -146,10 +155,9 @@ export function sdkSettings<S extends AgentSubject, C>({
     settings: {
       model: agent.model,
       instructions: agent.instructions,
-      tools,
+      ...toolExecution(agent, turn, access, attempt, markStarted),
       activeTools: allow,
       onLanguageModelCallStart: markStarted,
-      onToolExecutionStart: markStarted,
       prepareStep: guardedPrepare,
       stopWhen,
       maxRetries: agent.maxRetries,

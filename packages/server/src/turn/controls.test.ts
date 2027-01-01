@@ -1,4 +1,4 @@
-import { APICallError, LoadAPIKeyError } from "ai";
+import { APICallError, LoadAPIKeyError, Output } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { dimahAgent } from "../dimah-agent";
@@ -60,7 +60,7 @@ describe("turn controls and reporting", () => {
     expect(model.doStreamCalls).toHaveLength(0);
   });
 
-  it("supports job-only agents and infers the registered names", async () => {
+  it("keeps trigger-based authorization distinct from a private job", async () => {
     const model = textModel("ok");
     const agents = dimahAgent({
       resolveSubject: () => subject,
@@ -75,9 +75,170 @@ describe("turn controls and reporting", () => {
     expect((await agents.api.generate(job)).text).toBe("ok");
   });
 
+  it("hides job-only names from chat and method lookup but preserves structured jobs", async () => {
+    const model = textModel('{"result":"ok"}');
+    const resolveContext = vi.fn(() => ({ org: "team" }));
+    const admit = vi.fn();
+    const settle = vi.fn();
+    const authorize = vi.fn(() => true);
+    const prepareMessages = vi.fn(() => []);
+    const save = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      resolveContext,
+      agents: {
+        support: { model, chat: false, authorize, prepareMessages },
+        search: { model: textModel("public") },
+      },
+      plugins: [{ id: "billing", hooks: { admit, settle } }],
+    });
+    const request = chatRequest();
+    const approval = new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify({
+        messages: [
+          { id: "u", role: "user", parts: [{ type: "text", text: "hello" }] },
+          {
+            id: "a",
+            role: "assistant",
+            parts: [
+              {
+                type: "tool-write",
+                toolCallId: "c",
+                input: {},
+                state: "approval-responded",
+                approval: { id: "confirm", approved: true },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    for (const post of [request, approval, chatRequest("%73upport")]) {
+      const response = await agents.handler(post);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ code: "AGENT_UNKNOWN" });
+    }
+    const get = await agents.handler(new Request(request.url));
+    expect(get.status).toBe(404);
+    expect(get.headers.has("Allow")).toBe(false);
+    for (const callback of [
+      resolveContext,
+      authorize,
+      prepareMessages,
+      admit,
+      settle,
+    ])
+      expect(callback).not.toHaveBeenCalled();
+    expect(model.doStreamCalls).toHaveLength(0);
+
+    const result = await agents.api.generate({
+      ...job,
+      context: { org: "team" },
+      output: Output.choice({ options: ["ok", "retry"] }),
+      onResult: save,
+    });
+    expectTypeOf(result.output).toEqualTypeOf<"ok" | "retry">();
+    expect(result.output).toBe("ok");
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        output: "ok",
+        attemptId: result.attemptId,
+      }),
+    );
+    for (const callback of [authorize, admit, settle])
+      expect(callback).toHaveBeenCalledTimes(1);
+    expect(
+      await (await agents.handler(chatRequest("search"))).text(),
+    ).toContain("public");
+  });
+
+  it("routes overlapping requests on one agent without exposing trusted context to the provider", async () => {
+    const standard = textModel("standard");
+    const priority = textModel("priority");
+    const both = Promise.withResolvers<void>();
+    const ids = new Set<string>();
+    const agents = dimahAgent({
+      resolveSubject: ({ request }) => ({
+        id: request.headers.get("user") ?? "guest",
+      }),
+      resolveContext: ({ subject }) => ({
+        priority: subject.id === "member",
+        privateKey: "server-only",
+      }),
+      agents: {
+        support: {
+          model: standard,
+          maxOutputTokens: 100,
+          async prepareStep({ stepNumber }, turn) {
+            ids.add(turn.attemptId);
+            if (ids.size === 2) both.resolve();
+            await both.promise;
+            expect(stepNumber).toBe(0);
+            return turn.context.priority
+              ? { model: priority, maxOutputTokens: 200 }
+              : { maxOutputTokens: 50 };
+          },
+        },
+      },
+    });
+    const member = chatRequest();
+    member.headers.set("user", "member");
+    const replies = await Promise.all(
+      [member, chatRequest()].map(async (request) => {
+        const response = await agents.handler(request);
+        return response.text();
+      }),
+    );
+    expect(replies).toEqual([
+      expect.stringContaining("priority"),
+      expect.stringContaining("standard"),
+    ]);
+    expect(priority.doStreamCalls[0]?.maxOutputTokens).toBe(100);
+    expect(standard.doStreamCalls[0]?.maxOutputTokens).toBe(50);
+    for (const model of [standard, priority]) {
+      expect(model.doStreamCalls).toHaveLength(1);
+      expect(JSON.stringify(model.doStreamCalls)).not.toContain("server-only");
+    }
+  });
+
+  it("stops a cancelled routing decision before dispatching the selected model", async () => {
+    const controller = new AbortController();
+    const selected = textModel("unused");
+    const release = vi.fn();
+    const agents = dimahAgent({
+      resolveSubject: () => subject,
+      agents: {
+        support: {
+          model: textModel("default"),
+          timeoutMs: 30_000,
+          prepareStep: async (_, { abortSignal }) => {
+            controller.abort();
+            expect(abortSignal.aborted).toBe(true);
+            return { model: selected };
+          },
+        },
+      },
+      plugins: [{ id: "billing", hooks: { release } }],
+    });
+    await expect(
+      agents.api.generate({ ...job, abortSignal: controller.signal }),
+    ).rejects.toMatchObject({ code: "TURN_ABORTED" });
+    expect(selected.doGenerateCalls).toHaveLength(0);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects malformed agent checks and plugin factories at startup", () => {
     const model = textModel("unused");
     const resolveSubject = () => subject;
+    expect(() =>
+      dimahAgent({
+        resolveSubject,
+        // @ts-expect-error A string flag must not accidentally expose the agent.
+        agents: { support: { model, chat: "false" } },
+      }),
+    ).toThrow(/chat/);
     expect(() =>
       dimahAgent({
         resolveSubject,

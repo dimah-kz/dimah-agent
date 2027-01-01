@@ -140,7 +140,7 @@ Each entry in `steps` is a `StepUsage` from `@dimah-agent/server`.
 | Field                 | Meaning                                                       |
 | --------------------- | ------------------------------------------------------------- |
 | `stepNumber`          | Zero-based index in generation order.                         |
-| `provider`, `modelId` | The provider and model actually used for this step.           |
+| `provider`, `modelId` | The provider and model the SDK requested for this step.       |
 | `usage`               | Token counts, including reported cache and reasoning details. |
 
 Both `quote` and `toCredits` receive `subject`, [`context`](/docs/agents#trusted-turn-context),
@@ -148,7 +148,8 @@ Both `quote` and `toCredits` receive `subject`, [`context`](/docs/agents#trusted
 `modelId`, and `provider`. These last two describe the configured model.
 A string model has no explicit provider. [History](/docs/usage/history)
 stores the configured model and aggregate counts. Save the step breakdown
-in your app if you need it later.
+in your app if you need it later. A provider or gateway may use a fallback
+behind the requested ID. Check its billing records to reconcile those calls.
 
 ## Stop before another model step
 

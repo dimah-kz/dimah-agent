@@ -31,16 +31,21 @@ export const agents = dimahAgent({
     },
     triage: {
       model,
-      authorize: ({ trigger }) => trigger === "generate",
+      chat: false,
       instructions: "Classify the ticket for the support team.",
     },
   },
 });
 ```
 
-Signed-in users can chat with `support`. A request to
-`POST /api/agent/triage` from the same user returns `403 AGENT_FORBIDDEN`.
-Only [server jobs](/docs/generate) can run `triage`.
+Signed-in users can chat with `support`. For the same user,
+`POST /api/agent/triage` returns `404 AGENT_UNKNOWN`, including on a
+regeneration or approval response. With `chat: false` the handler skips
+`resolveContext`, history, plugins and tools for that name.
+
+Both names still work in [server jobs](/docs/generate). The same access
+checks, credit holds, rate limits, structured output and `onResult`
+callback apply. Omit `chat` to allow both entry points by default.
 
 ## Subject
 
@@ -112,9 +117,49 @@ A failed lookup stops the turn. A `context` field in the JSON body has no
 effect.
 
 TypeScript infers this value in `authorize`, `prepareMessages`, `connect`,
-`policy`, `chat.onEnd`, and [plugin hooks](/docs/plugins). Jobs must supply
+`policy`, `prepareStep`, [tool callbacks](/docs/tools#record-tool-executions),
+`chat.onEnd`, and [plugin hooks](/docs/plugins). Jobs must supply
 the same type as `context`. The usage plugin only stores context fields you
 explicitly include in [quote metadata](/docs/usage/quote#reserve-credits).
+
+## Choose a model for a turn
+
+```ts
+const agents = dimahAgent({
+  resolveSubject,
+  resolveContext: async ({ request, subject }) => {
+    const plan = await planFor(subject.id);
+    const detailed = request.headers.get("x-detail") === "full";
+    return { useLargeModel: plan === "pro" && detailed };
+  },
+  agents: {
+    support: {
+      model: standardModel,
+      maxOutputTokens: 1024,
+      prepareStep({ stepNumber }, { context }) {
+        if (stepNumber === 0 && context.useLargeModel) {
+          return { model: largeModel, maxOutputTokens: 768 };
+        }
+      },
+    },
+  },
+});
+```
+
+Your app supplies both models and checks the requested preference against
+the caller's plan. Here the first step can use `largeModel`. Later steps
+use `standardModel`. Each step still obeys the [tool policy](/docs/tools#narrow-a-step),
+`maxSteps` and the configured output ceiling.
+
+The first argument to `prepareStep` contains the usual SDK options. Its
+second argument is the read-only [turn context](/docs/tools#use-different-tools-for-chat-and-jobs)
+for this attempt, including the verified operation ID and the generation
+`abortSignal`. The server keeps it separate from model messages and provider
+options. Existing callbacks can keep taking just the first argument.
+
+The hold records the configured default. For [per-step pricing](/docs/usage/quote#price-different-models-in-one-turn),
+use the model and provider requested through the SDK for each step. A gateway
+can serve that request through a fallback that these IDs don't identify.
 
 ## Instance options
 
@@ -135,23 +180,25 @@ Only `agents` and `resolveSubject` are required.
 
 Set these under each key in `agents`. Only `model` is required.
 
-| Option                | What it does                                                                     |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `model`               | Selects an AI SDK `LanguageModel`.                                               |
-| `instructions`        | Sets system instructions on the server.                                          |
-| `authorize`           | Checks agent access. By default any valid subject can start a turn.              |
-| `prepareMessages`     | Rebuilds [chat history](/docs/chat-history#trusted-history).                     |
-| `chat`                | Selects stream parts and [saves replies](/docs/chat-history). Uses SDK defaults. |
-| `connect`             | Loads [tools](/docs/tools) and optional cleanup.                                 |
-| `policy`              | Allows specific tool names. Defaults to no tools.                                |
-| `prepareStep`         | Adjusts a step within the tool and output limits.                                |
-| `maxSteps`            | Limits model steps per turn. Defaults to `8`.                                    |
-| `stopWhen`            | Adds [stop conditions](/docs/tools#stop-after-a-tool-call).                      |
-| `toolCallConcurrency` | Limits parallel tool calls in a step. Uses the SDK default.                      |
-| `maxRetries`          | Allows `2` retries per provider call by default. Set `0` to disable retries.     |
-| `maxOutputTokens`     | Caps output tokens per model step.                                               |
-| `setupTimeoutMs`      | Sets a separate setup deadline starting at agent authorization.                  |
-| `timeoutMs`           | Sets a deadline for the whole model and tool loop.                               |
+| Option                 | What it does                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `model`                | Selects an AI SDK `LanguageModel`.                                             |
+| `instructions`         | Sets system instructions on the server.                                        |
+| `authorize`            | Checks agent access. By default any valid subject can start a turn.            |
+| `prepareMessages`      | Rebuilds [chat history](/docs/chat-history#trusted-history).                   |
+| `chat`                 | Set to `false` for jobs only, or configure [chat replies](/docs/chat-history). |
+| `connect`              | Loads [tools](/docs/tools) and optional cleanup.                               |
+| `policy`               | Allows specific tool names. Defaults to no tools.                              |
+| `onToolExecutionStart` | Runs before an [approved execution](/docs/tools#record-tool-executions).       |
+| `onToolExecutionEnd`   | Reports execution time and outcome, including for streamed tools.              |
+| `prepareStep`          | [Chooses step settings](#choose-a-model-for-a-turn) using trusted context.     |
+| `maxSteps`             | Limits model steps per turn. Defaults to `8`.                                  |
+| `stopWhen`             | Adds [stop conditions](/docs/tools#stop-after-a-tool-call).                    |
+| `toolCallConcurrency`  | Limits parallel tool calls in a step. Uses the SDK default.                    |
+| `maxRetries`           | Allows `2` retries per provider call by default. Set `0` to disable retries.   |
+| `maxOutputTokens`      | Caps output tokens per model step.                                             |
+| `setupTimeoutMs`       | Sets a separate setup deadline starting at agent authorization.                |
+| `timeoutMs`            | Sets a deadline for the whole model and tool loop.                             |
 
 Use positive safe integers for step, output, concurrency, and timeout
 limits. `maxRetries` also accepts zero. The maximum timeout is

@@ -108,6 +108,8 @@ Keep the same job ID across retries and save the result in your app.
 The optional [usage plugin](https://agent.dimah.dev/docs/usage/holds)
 checks for duplicate operations. For a summary with a typed priority,
 pass an [output schema](https://agent.dimah.dev/docs/generate#structured-output).
+Set [`chat: false`](https://agent.dimah.dev/docs/agents) on an agent that
+only workers should run. Its name returns `404 AGENT_UNKNOWN` in chat.
 
 A job can end with a tool result and no text. Check `finishReason`,
 `stoppedBy`, `stepCount` and [`stopReasons`](https://agent.dimah.dev/docs/turn#find-out-why-the-agent-stopped)
@@ -134,6 +136,8 @@ Test the same callbacks on both paths with
 | Check who can view an order                   | [Tool permissions](https://agent.dimah.dev/docs/tools)                               |
 | Use a customer's credentials for remote tools | [MCP connections](https://agent.dimah.dev/docs/mcp)                                  |
 | Verify approval before issuing a refund       | [Tool continuations](https://agent.dimah.dev/docs/chat-history#continue-a-tool-call) |
+| Record a write even if chat fails later       | [Tool receipts](https://agent.dimah.dev/docs/tools#record-tool-executions)           |
+| Choose a model from trusted request data      | [Step routing](https://agent.dimah.dev/docs/agents#choose-a-model-for-a-turn)        |
 | Limit tokens, steps, and run time             | [Agent options](https://agent.dimah.dev/docs/agents#agent-options)                   |
 | Limit requests per user or team               | [`@dimah-agent/rate-limit`](https://agent.dimah.dev/docs/rate-limit)                 |
 | Share a credit limit across chat and jobs     | [`@dimah-agent/usage`](https://www.npmjs.com/package/@dimah-agent/usage)             |

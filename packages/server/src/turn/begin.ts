@@ -172,7 +172,7 @@ export async function begin<Subject extends AgentSubject, Context>(
     return chatResponse({
       result,
       tools,
-      chat: agent.chat,
+      chat: agent.chat || undefined,
       ctx,
       messages: messages ?? input.messages,
       attempt,

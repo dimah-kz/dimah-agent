@@ -46,6 +46,7 @@ The worker calls `agents.api.generate` without an HTTP request.
 It supplies the trusted values that `resolveSubject` and `resolveContext`
 would read in chat. The agent's `authorize` callback still runs, with
 `trigger: "generate"`, followed by the same [plugin and tool checks](/docs/turn).
+Set [`chat: false`](/docs/agents) on a definition that only workers should run.
 
 | Field            | What to pass                                                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------- |

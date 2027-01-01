@@ -63,7 +63,12 @@ it.each([
           expect(ctx).not.toHaveProperty("request");
           return { tools: grants[ctx.trigger] };
         },
-        prepareStep: () => ({ activeTools: ["read", "write", "confirm"] }),
+        prepareStep(_options, turn) {
+          expectTypeOf(turn.context.ticket).toBeNumber();
+          expectTypeOf(turn.subject.org).toBeString();
+          seen.push(turn);
+          return { activeTools: ["read", "write", "confirm"] };
+        },
       },
       plugins: [{ id: "observer", hooks: { admit, settle } }],
     });
@@ -102,7 +107,9 @@ it.each([
       operationId,
       userMessageId: job ? operationId : user.id,
     };
-    expect(seen).toMatchObject([expected, expected]);
+    expect(seen).toMatchObject([expected, expected, expected]);
+    expect(seen[2]).not.toHaveProperty("request");
+    expect(Object.isFrozen(seen[2])).toBe(true);
     for (const hook of [admit, settle])
       expect(hook).toHaveBeenCalledWith(expect.objectContaining(expected));
     expect(close).toHaveBeenCalledTimes(1);

@@ -156,18 +156,19 @@ but the turn continues without waiting for it. Keep raw errors, causes,
 and session details out of logs. Only put public text in an explicit
 `AgentError` message.
 
-| Phase                                         | Where to look                                    |
-| --------------------------------------------- | ------------------------------------------------ |
-| `request`, `resolveSubject`, `resolveContext` | Request parsing, session lookup, or app context. |
-| `authorize`                                   | The agent's access check.                        |
-| `prepareMessages`                             | Chat history and tool approvals.                 |
-| `admit`, `beforeProvider`                     | Plugin checks and credit reservations.           |
-| `connect`, `policy`                           | Tool discovery and permissions.                  |
-| `prepareStep`, `stopWhen`                     | Per-step settings and stop conditions.           |
-| `provider`                                    | The AI SDK call, streaming, or cancellation.     |
-| `chatEnd`, `onResult`                         | Your chat or job persistence callback.           |
-| `settle`, `release`, `abandon`                | Plugin cleanup and usage accounting.             |
-| `close`                                       | Tool connection cleanup.                         |
+| Phase                                         | Where to look                                                 |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| `request`, `resolveSubject`, `resolveContext` | Request parsing, session lookup, or app context.              |
+| `authorize`                                   | The agent's access check.                                     |
+| `prepareMessages`                             | Chat history and tool approvals.                              |
+| `admit`, `beforeProvider`                     | Plugin checks and credit reservations.                        |
+| `connect`, `policy`                           | Tool discovery and permissions.                               |
+| `prepareStep`, `stopWhen`                     | Per-step settings and stop conditions.                        |
+| `toolStart`, `toolEnd`                        | [Tool receipt callbacks](/docs/tools#record-tool-executions). |
+| `provider`                                    | The AI SDK call, streaming, or cancellation.                  |
+| `chatEnd`, `onResult`                         | Your chat or job persistence callback.                        |
+| `settle`, `release`, `abandon`                | Plugin cleanup and usage accounting.                          |
+| `close`                                       | Tool connection cleanup.                                      |
 
 If the phase is `settle`, [recover the charge](/docs/usage/holds#recover-a-failed-settlement)
 from the saved usage report. Calling the model again would start new work.
