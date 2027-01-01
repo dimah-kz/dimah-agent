@@ -36,6 +36,24 @@ export type ToolContext<
     "source" | "attemptId" | "userMessageId" | "operationId"
   >;
 
+/** Server-side identifiers only. Tool inputs, outputs and messages stay in the SDK. */
+export type ToolExecutionStartEvent<
+  Subject extends AgentSubject = AgentSubject,
+  Context = undefined,
+> = ToolContext<Subject, Context> & {
+  readonly toolName: string;
+  readonly toolCallId: string;
+  readonly receiptKey: string;
+};
+
+export type ToolExecutionEndEvent<
+  Subject extends AgentSubject = AgentSubject,
+  Context = undefined,
+> = ToolExecutionStartEvent<Subject, Context> & {
+  readonly status: "success" | "error" | "interrupted";
+  readonly toolExecutionMs: number;
+};
+
 export interface AgentDefinition<
   Subject extends AgentSubject = AgentSubject,
   Context = undefined,
@@ -50,8 +68,8 @@ export interface AgentDefinition<
   maxRetries?: number;
   /** Maximum concurrent tool executions within an SDK step. */
   toolCallConcurrency?: number;
-  /** Controls the UI stream and optional server-side message persistence. */
-  chat?: AgentChatOptions<Subject, Context>;
+  /** Set to false to make this agent available only through api.generate. */
+  chat?: false | AgentChatOptions<Subject, Context>;
   /** Per model step, across both entry points. */
   maxOutputTokens?: number;
   /** Cooperative deadline across the model call and its tool loop. */
@@ -70,7 +88,19 @@ export interface AgentDefinition<
   policy?: (
     ctx: ToolContext<Subject, Context>,
   ) => Promise<AgentPolicy> | AgentPolicy;
-  prepareStep?: PrepareStepFunction<ToolSet>;
+  /** Awaited after approval and limits. A failure prevents dispatch. */
+  onToolExecutionStart?: (
+    event: ToolExecutionStartEvent<Subject, Context>,
+  ) => void | PromiseLike<void>;
+  /** Observe a local execution, including the end of a streamed result. */
+  onToolExecutionEnd?: (
+    event: ToolExecutionEndEvent<Subject, Context>,
+  ) => void | PromiseLike<void>;
+  /** Adjust one SDK step using the final, server-resolved turn identity. */
+  prepareStep?: (
+    options: Parameters<PrepareStepFunction<ToolSet>>[0],
+    turn: ToolContext<Subject, Context>,
+  ) => ReturnType<PrepareStepFunction<ToolSet>>;
 }
 
 export interface AgentConnection {

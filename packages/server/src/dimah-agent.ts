@@ -84,12 +84,27 @@ export function dimahAgent<
   }
   const plugins: AgentPlugin<Subject, Context>[] = [...configured];
   const applied = applyPlugins(plugins);
+  const chatAgents = new Map<string, AgentDefinition<Subject, Context>>();
   for (const [name, agent] of agents) {
-    if (
-      agent.authorize !== undefined &&
-      typeof agent.authorize !== "function"
-    ) {
-      throw new TypeError(`authorize for "${name}" must be a function.`);
+    const { chat } = agent;
+    if (chat !== false) {
+      if (
+        chat !== undefined &&
+        (!chat || typeof chat !== "object" || Array.isArray(chat))
+      )
+        throw new TypeError(
+          `chat for "${name}" must be false or a chat configuration.`,
+        );
+      chatAgents.set(name, agent);
+    }
+    for (const key of [
+      "authorize",
+      "prepareStep",
+      "onToolExecutionStart",
+      "onToolExecutionEnd",
+    ] as const) {
+      if (agent[key] !== undefined && typeof agent[key] !== "function")
+        throw new TypeError(`${key} for "${name}" must be a function.`);
     }
     if (agent.stopWhen !== undefined) {
       const conditions = Array.isArray(agent.stopWhen)
@@ -139,7 +154,7 @@ export function dimahAgent<
       resolveContext: resolveContext
         ? (input) => resolveContext({ ...input, agent: input.agent as Name })
         : undefined,
-      agents,
+      agents: chatAgents,
       plugins,
       pluginEndpoints: applied.endpoints,
       maxRequestBodySize,

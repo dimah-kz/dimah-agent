@@ -26,6 +26,8 @@ export type ErrorPhase =
   | "policy"
   | "beforeProvider"
   | "prepareStep"
+  | "toolStart"
+  | "toolEnd"
   | "stopWhen"
   | "provider"
   | "chatEnd"

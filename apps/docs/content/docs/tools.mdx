@@ -185,6 +185,73 @@ including MCP tools. A limit covering a provider tool or a tool without
 Use `toolCallConcurrency` to limit how many calls run at the same time.
 Use the [rate limit plugin](/docs/rate-limit) to count requests across turns.
 
+## Record tool executions
+
+An order refund can succeed even if the chat stream fails on the next
+step. Record the execution separately from the assistant message.
+
+```ts
+import { toolReceiptKey } from "@dimah-agent/server";
+import { tool } from "ai";
+import { z } from "zod";
+
+const refunds = {
+  model,
+  connect(turn) {
+    const issueRefund = tool({
+      inputSchema: z.object({ orderId: z.string() }),
+      async execute({ orderId }, { toolCallId }) {
+        const key = toolReceiptKey(turn, {
+          toolName: "issueRefund",
+          toolCallId,
+        });
+        return refundOnce(turn.subject.id, orderId, key);
+      },
+    });
+    return { tools: { issueRefund } };
+  },
+  policy: async ({ subject }) => ({
+    tools: (await canRefund(subject.id)) ? ["issueRefund"] : [],
+  }),
+  async onToolExecutionStart({ receiptKey, attemptId, toolName }) {
+    await recordStart({ receiptKey, attemptId, toolName });
+  },
+  async onToolExecutionEnd({ receiptKey, attemptId, status, toolExecutionMs }) {
+    await recordEnd({ receiptKey, attemptId, status, toolExecutionMs });
+  },
+} satisfies AgentDefinition;
+```
+
+Your app implements `recordStart`, `recordEnd` and `refundOnce`. Inside
+`refundOnce`, check ownership and commit the refund and its receipt in
+the same transaction. Return the saved result on a matching retry.
+Keep a business key for the refund itself if two different tool calls
+could request the same refund.
+
+`toolReceiptKey` gives `execute` the same key as the callbacks. It covers
+the subject ID, agent, trigger, operation ID, tool name and `toolCallId`.
+A retry with the same fields gets the same key and a new `attemptId`.
+A fresh model call can produce a new `toolCallId`. The server never stores
+receipts or skips a write based on a key.
+
+Both callbacks receive the [turn fields](#use-different-tools-for-chat-and-jobs),
+`toolName`, `toolCallId` and `receiptKey`. The server omits messages, tool
+inputs, outputs and raw errors. Import `ToolExecutionStartEvent` and
+`ToolExecutionEndEvent` from `@dimah-agent/server` to type shared callbacks.
+
+- The SDK runs the callbacks for local tools, including MCP, after policy,
+  approval and execution limits allow the call. Pending or denied approvals,
+  browser results and provider executions produce no receipts.
+- The server waits for `onToolExecutionStart` before dispatch. If it throws,
+  the tool keeps its slot, the SDK receives a tool error and [`onError`](/docs/errors#server-reporting)
+  receives `toolStart`. Only dispatched executions get an end callback.
+- `onToolExecutionEnd` runs once after execution, including after the last
+  streamed result. It receives the SDK's `toolExecutionMs` and a `status` of
+  `success`, `error` or `interrupted`. A failed execution during cancellation
+  counts as interrupted. Check your own receipt before retrying a write.
+  An end callback failure reaches `onError` as `toolEnd` and leaves the
+  tool result and settlement intact.
+
 ## Stop after a tool call
 
 ```ts

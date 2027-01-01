@@ -8,7 +8,9 @@ import {
   createAgentEndpoint,
   dimahAgent,
   isAgentError,
+  toolReceiptKey,
   type StopReason,
+  type ToolExecutionEndEvent,
   type TurnDetails,
 } from "@dimah-agent/server";
 import {
@@ -41,6 +43,17 @@ const harness = createTestAgent({
       assert.equal(operationId, "u");
       return { tools: [], maxToolCalls: 2 };
     },
+    onToolExecutionStart(event) {
+      assert.equal(event.subject.orgId, subject.orgId);
+      assert.equal(event.context.ticketId, "123");
+      assert.equal(event.receiptKey, toolReceiptKey(event, event));
+    },
+    onToolExecutionEnd(event) {
+      const status: ToolExecutionEndEvent["status"] = event.status;
+      assert(status);
+      // @ts-expect-error Receipts carry no raw tool input.
+      assert.equal(event.input, undefined);
+    },
   },
   plugins: [
     usage({
@@ -66,6 +79,7 @@ const agents = dimahAgent({
   resolveContext: async ({ subject }) => ({ projectId: subject.orgId }),
   agents: {
     summary: {
+      chat: false,
       model: new MockLanguageModelV4({
         doGenerate: async ({ responseFormat }) => ({
           content: [
@@ -82,10 +96,14 @@ const agents = dimahAgent({
           warnings: [],
         }),
       }),
-      authorize: ({ subject, trigger, context }) =>
-        context.projectId === subject.orgId &&
-        subject.plan === "pro" &&
-        trigger === "generate",
+      authorize: ({ subject, context }) =>
+        context.projectId === subject.orgId && subject.plan === "pro",
+      prepareStep({ stepNumber }, turn) {
+        assert.equal(turn.context.projectId, turn.subject.orgId);
+        assert.equal(turn.trigger, "generate");
+        assert.equal(stepNumber, 0);
+        return { maxOutputTokens: 64 };
+      },
     },
   },
   plugins: ({ agentNames }) => [

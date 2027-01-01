@@ -273,6 +273,13 @@ Build in this order. Do not start a later row while the row above does not work.
 - Decode pre-stream transport errors through the dependency-free `@dimah-agent/server/client` entry. Leave display and retry decisions to the app.
 - The optional Drizzle PostgreSQL store and Kysely store share the same counters and transaction rules. The app runs migrations. Drizzle Kit can read the exported table definition directly.
 
+### Job-only agents, step routing and tool receipts
+
+- Setting `chat: false` excludes a name from both HTTP lookup and method discovery. Keep the complete registry for jobs and plugin factories. Authentication and unknown-name responses follow the existing HTTP path.
+- Pass the final read-only turn identity and the generation signal as a second argument to `prepareStep`. Keep app context out of SDK messages and provider options. Holds identify the configured model. Step metrics identify the SDK request, which can differ from a provider's internal fallback.
+- Await local tool callbacks after approval and slot reservation. A failed start prevents dispatch. An end callback cannot change the result. Keep streamed results in the SDK. Expose execution timing and outcome without arguments, results or raw tool errors.
+- Derive the receipt key from the operation identity, tool name and SDK call ID. The app owns the write, transactional deduplication and any business key spanning different calls. Store no receipts in the usage ledger.
+
 ## Open
 
 No pending design decisions.

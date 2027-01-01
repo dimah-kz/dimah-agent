@@ -3,7 +3,7 @@ import { filterTools } from "./tools";
 import { limitTools } from "./tool-limits";
 import type { AgentSubject, TurnContext } from "../plugin/types";
 import type { Attempt } from "./attempt";
-import type { AgentConnection, AgentDefinition } from "./types";
+import type { AgentConnection, AgentDefinition, ToolContext } from "./types";
 
 /** Stop the setup clock before the SDK starts, including for clients that
  * keep a reference to the signal for the lifetime of their connection. */
@@ -68,16 +68,12 @@ export async function closeConnection<S extends AgentSubject>(
   }
 }
 
-export async function connectTools<S extends AgentSubject, C>(
-  agent: AgentDefinition<S, C>,
-  attempt: Attempt<S>,
-  ctx: TurnContext<S, C> & { abortSignal: AbortSignal },
-  connected: (connection: AgentConnection) => void,
-) {
-  const { abortSignal } = ctx;
-  attempt.phase = "connect";
-  const { connect, policy: resolvePolicy } = agent;
-  const toolContext = {
+/** Only expose the turn fields shared by policy, step routing and local tools. */
+export function toolContext<S extends AgentSubject, C>(
+  ctx: TurnContext<S, C>,
+  abortSignal: AbortSignal,
+): ToolContext<S, C> {
+  return {
     subject: ctx.subject,
     context: ctx.context,
     agent: ctx.agent,
@@ -88,10 +84,22 @@ export async function connectTools<S extends AgentSubject, C>(
     userMessageId: ctx.userMessageId,
     abortSignal,
   };
+}
+
+export async function connectTools<S extends AgentSubject, C>(
+  agent: AgentDefinition<S, C>,
+  attempt: Attempt<S>,
+  ctx: TurnContext<S, C> & { abortSignal: AbortSignal },
+  connected: (connection: AgentConnection) => void,
+) {
+  const { abortSignal } = ctx;
+  attempt.phase = "connect";
+  const { connect, policy: resolvePolicy } = agent;
+  const turn = toolContext(ctx, abortSignal);
   const connection = connect
     ? await lookup(
         abortSignal,
-        () => connect({ ...toolContext, request: ctx.request }),
+        () => connect({ ...turn, request: ctx.request }),
         (late) => closeConnection(attempt, late),
       )
     : { tools: {} };
@@ -99,7 +107,7 @@ export async function connectTools<S extends AgentSubject, C>(
   abortSignal.throwIfAborted();
   attempt.phase = "policy";
   const policy = resolvePolicy
-    ? await lookup(abortSignal, () => resolvePolicy(toolContext))
+    ? await lookup(abortSignal, () => resolvePolicy(turn))
     : { tools: [] };
   return limitTools(filterTools(connection.tools, policy.tools), policy);
 }

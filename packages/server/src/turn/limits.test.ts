@@ -183,12 +183,16 @@ describe.each(["chat", "job"] as const)("%s turn details", (source) => {
 
   it("distinguishes an approval from the step ceiling", async () => {
     const execute = vi.fn(() => "ok");
+    const start = vi.fn();
+    const end = vi.fn();
     const { event } = await run([["write"]], {
       maxSteps: 1,
       connect: () => ({
         tools: { write: tool({ inputSchema, needsApproval: true, execute }) },
       }),
       policy: () => ({ tools: ["write"], maxToolCalls: 1 }),
+      onToolExecutionStart: start,
+      onToolExecutionEnd: end,
     });
     expect(event).toMatchObject({
       stoppedBy: "approval",
@@ -196,6 +200,8 @@ describe.each(["chat", "job"] as const)("%s turn details", (source) => {
       stopReasons: [],
     });
     expect(execute).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
   });
 });
 
