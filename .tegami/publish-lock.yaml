@@ -1,29 +1,15 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@dimah-agent/rate-limit\":\n    type: minor\n---\n\n### Share PostgreSQL request limits with Drizzle\n\n`@dimah-agent/rate-limit/drizzle` exports `drizzleRateLimitStore` and\n`rateLimitTable` for Drizzle Kit migrations. The store uses the same\ncounters as Kysely, so active windows survive a switch between adapters.\n"
-    filename: 2026-12-31-drizzle-rate-limits.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Read chat error codes and retry delays in the browser\n\n`parseAgentError` from `@dimah-agent/server/client` decodes pre-stream\nerrors, including plugin codes, attempt IDs and retry delays. It returns\n`undefined` when the transport has no valid error payload.\n"
-    filename: 2026-12-31-chat-errors.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Saved jobs keep their validated output and retry status\n\n`api.generate` gives `onResult` a separate copy of the validated result.\nEdits to nested objects and arrays leave the returned output intact.\n\n#### Breaking changes\n\n- **Handle settlement failures by phase.** After a successful job, a failing settlement hook always produces non-retryable `SETTLEMENT_FAILED`, even when it throws an `AgentError`. Read the original error from `cause` or `onError`.\n- **Use cloneable data with `onResult`.** The callback receives a structured clone. Custom class prototypes are lost and uncloneable values cause `RESULT_SAVE_FAILED`. Jobs without this callback skip cloning.\n"
-    filename: 2026-12-31-job-results.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@dimah-agent/usage\":\n    type: minor\n---\n\n### Give a delayed settlement more time\n\n`agents.usage.deferExpiry({ id, until })` extends the deadline of one\nliable attempt while keeping its credits and open slot. Cleanup can\nprocess other holds, and the result tells you if expiry already won.\n"
-    filename: 2026-12-31-settlement-recovery.md
+  - content: "---\npackages:\n  \"@dimah-agent/server\":\n    type: minor\n---\n\n### Agents support private jobs, per-turn model routing and tool receipts\n\nSet `chat: false` to keep an agent available to `api.generate` while its name returns `404 AGENT_UNKNOWN` in chat. `prepareStep(options, turn)` can choose a model using the authorized subject and app context for this attempt.\n\n- **Tool receipts.** `onToolExecutionStart` and `onToolExecutionEnd` identify approved local calls and report their duration and outcome without exposing tool arguments or results.\n- **Retries.** `toolReceiptKey` gives the tool the same key as the callbacks when an operation retries the same tool call.\n- **Cancellation.** Cancelling during step preparation stops the selected model from starting.\n\n#### Breaking changes\n\n- **Chat configuration.** Check for `false` before reading properties on `AgentDefinition.chat`.\n- **Step callbacks.** Pass the turn as the second argument if you invoke `AgentDefinition.prepareStep` directly. Existing one-argument callback definitions still work.\n- **Error reporting.** Include `toolStart` and `toolEnd` in exhaustive checks of `ErrorPhase`.\n"
+    filename: 2027-01-01-agent-routing-and-tool-receipts.md
     v: 0.0.0
 core:packages:
-  - changelogIds:
-      - 2026-12-31-drizzle-rate-limits.md
-    id: npm:@dimah-agent/rate-limit
+  - id: npm:@dimah-agent/rate-limit
     updated: true
   - changelogIds:
-      - 2026-12-31-chat-errors.md
-      - 2026-12-31-job-results.md
+      - 2027-01-01-agent-routing-and-tool-receipts.md
     id: npm:@dimah-agent/server
     updated: true
-  - changelogIds:
-      - 2026-12-31-settlement-recovery.md
-    id: npm:@dimah-agent/usage
+  - id: npm:@dimah-agent/usage
     updated: true
 npm:packages:
   - distTag: latest
